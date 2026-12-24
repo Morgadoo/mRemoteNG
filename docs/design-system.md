@@ -185,6 +185,24 @@ The built-in derived themes (VS2015 Blue, Darcula) and user themes override the 
 └─────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
+### Width classes
+
+Windows adapt to their width in code (`MainWindow.AdaptToSize`), which sets these classes; styles do the rest
+(`Views/Shell/ShellStyles.axaml`). The smallest window is 480 x 360.
+
+| Window width | Class | What changes |
+|--------------|-------|--------------|
+| 1100 and up | – | Everything |
+| below 1100 | `compact` | The Ctrl+K hint goes; external tools become icons when their names do not fit |
+| below 760 | `narrow` | The tree opens on demand from the header and closes when a connection opens; Open, Save, theme and version go; Connect is an arrow |
+| below 600 | `tiny` | Quick Connect keeps only the address (`rdp://host` picks a protocol); external tools are in the Tools menu |
+
+- Mark what may go with `roomy-only`, `wide-only` or `spacious-only`; `narrow-only` shows a replacement. Whatever
+  is hidden must stay reachable from a menu.
+- Narrowing a window never changes a saved setting: the tree comes back when there is room again.
+- `SettingRow` puts its control below the label when it is narrower than 460; Options shows icon-only navigation
+  below 720.
+
 ## 8. Interaction rules
 
 - **Command palette** (Ctrl+K, also Ctrl+Shift+P): one search box over connections (fuzzy by name, host,

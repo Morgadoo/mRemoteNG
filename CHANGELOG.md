@@ -2,6 +2,23 @@
 All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+## [Unreleased] - cross-platform app
+### Added
+- Terminal: colour schemes, font, cursor and scrollback options, find, clickable links, zoom, session logging, multi-line paste confirmation
+- SSH: log in with keys from a running SSH agent, and ask for the passphrase of encrypted keys
+- Window layout that adapts from 480 px wide to full desktop, for the main window and Options
+- Options known from the WinForms app: single click opens or shows a connection, track the active connection, host name follows the display name, default credentials, close to tray, start in full screen, full file path in the title
+- Connecting to an open connection shows its tab; type in the tree to search; Quick Connect history; connections in the tray menu; External Tools in the tab menu
+- Import of PuTTY Connection Manager databases, and of several files at once
+- A second start raises the running window; unexpected errors are shown instead of closing the app silently
+
+### Fixed
+- Closing several tabs asks once instead of once per tab
+- A broken database connection is reopened instead of failing until restart
+
+### Dependency update
+- MySqlConnector 2.6.2 (security update)
+
 ## [1.78.2]
 ### Fixed
 - #3367: fixed cross-thread crash when closing the splash screen on a startup error

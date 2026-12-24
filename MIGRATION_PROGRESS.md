@@ -7,11 +7,26 @@
 > - Run `grep -r "\[~\]" MIGRATION_PROGRESS.md` to see active tasks
 > - Each PR should reference the task ID (e.g. "Implements P1-1.1.1")
 
-**Last updated:** 2026-10-18 (issue #8: ConfVersion 2.9, VNC Ultra/ZlibHex/VeNCrypt/chat/file transfer, tab drag, plugins, translations, ODBC, Flatpak and Snap builds)
+**Last updated:** 2026-12-24 (terminal rewrite, responsive layout, SSH agent, second parity pass; see `docs/roadmap.md` for what is left)
+**Before that:** 2026-10-18 (issue #8: ConfVersion 2.9, VNC Ultra/ZlibHex/VeNCrypt/chat/file transfer, tab drag, plugins, translations, ODBC, Flatpak and Snap builds)
 **Current Phase:** Phase 4 — packaging verification and signing
 **Branch:** `dev`
 
 ---
+
+## Status — 2026-12-24 (performance, responsive UI, second parity pass)
+
+Run on Linux only, against a real sshd, ssh-agent and MariaDB 10.11. Nothing here was tried on Windows or macOS.
+
+- Terminal engine and view rewritten. Parsing went from about 8.5 MB/s to 25 (80 columns) and 137 MB/s
+  (200 columns) without allocations; a frame allocates 0.8 MB instead of 48 MB. Measured in a debug harness, so
+  compare the numbers with each other only.
+- The main window and Options adapt down to 480 x 360 (`docs/design-system.md`, section 7).
+- SSH agent and key passphrases. The Windows agent pipe is untested; classic Pageant is not supported.
+- Tree, tray, credential, closing and import behaviours of the WinForms app: see the changelog. The behaviour
+  of the tray and of a second start depends on the desktop and was only tested headless.
+- Strings added in this pass are English only.
+- Parity is judged against the legacy sources in this repository, not against later upstream versions.
 
 ## Status — 2026-10-09 (feature parity pass)
 
@@ -23,7 +38,7 @@ UI tests.
 **Works (verified on Linux against real servers unless noted)**
 - Connection files: legacy confCons.xml 2.5–2.9 incl. master passwords and full-file encryption, byte-compatible
   with the WinForms app; every attribute the legacy writer emits round-trips (`LegacyAttributeContractTests`).
-  Import (8 formats + Active Directory + port scan) and export (XML/CSV).
+  Import (9 formats + Active Directory + port scan) and export (XML/CSV).
 - Storage: SQL backend in the legacy `tblCons/tblRoot/tblUpdate` schema (MySQL/MariaDB verified; SQL Server
   only unit-tested), multi-user change polling with auto-reload, rolling backups, autosave, portable mode.
 - Protocols: SSH (known_hosts, SFTP, PuTTY saved sessions, SSHOptions, local/remote/dynamic forwards,
