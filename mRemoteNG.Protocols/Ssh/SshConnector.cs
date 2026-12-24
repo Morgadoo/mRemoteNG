@@ -59,7 +59,7 @@ internal sealed class SshConnector
             username = username.Trim();
         }
 
-        var authMethods = await BuildAuthMethodsAsync(parameters, username, keyHost, ct);
+        var auth = await BuildAuthMethodsAsync(parameters, username, keyHost, ct);
         var proxy = GetProxy(parameters);
 
         // A user may take longer to inspect an unknown host key than SSH.NET's key-exchange timeout.
@@ -68,8 +68,8 @@ internal sealed class SshConnector
         for (int attempt = 1; ; attempt++)
         {
             var connectionInfo = proxy is { } p
-                ? new ConnectionInfo(parameters.Hostname, parameters.Port, username, p.Type, p.Host, p.Port, p.Username, p.Password, [.. authMethods])
-                : new ConnectionInfo(parameters.Hostname, parameters.Port, username, [.. authMethods]);
+                ? new ConnectionInfo(parameters.Hostname, parameters.Port, username, p.Type, p.Host, p.Port, p.Username, p.Password, [.. auth.Methods])
+                : new ConnectionInfo(parameters.Hostname, parameters.Port, username, [.. auth.Methods]);
             connectionInfo.Timeout = GetInt(parameters, ConnectionParametersFactory.Keys.ConnectTimeoutSeconds) is > 0 and var timeout
                 ? TimeSpan.FromSeconds(timeout)
                 : OperationTimeout;
@@ -112,6 +112,14 @@ internal sealed class SshConnector
                 if (ex is SshOperationTimeoutException && verdict is { IsTrusted: true } && attempt == 1)
                 {
                     _logger.LogInformation("SSH handshake timed out while the host key was confirmed; retrying");
+                    continue;
+                }
+                // None of the offered keys opened the door and no password was tried: ask for one, as ssh does.
+                if (ex is SshAuthenticationException && !auth.AskedForPassword
+                    && await AskPasswordAsync(username, keyHost, ct) is { Length: > 0 } password)
+                {
+                    auth = new AuthPlan([]);
+                    AddPassword(auth, username, password);
                     continue;
                 }
                 throw;
@@ -188,83 +196,207 @@ internal sealed class SshConnector
     internal static string KeyTypeOf(string algorithm) =>
         algorithm is "rsa-sha2-256" or "rsa-sha2-512" ? "ssh-rsa" : algorithm;
 
-    private async Task<List<AuthenticationMethod>> BuildAuthMethodsAsync(
+    /// <summary>
+    /// Servers end a login after about six failed tries (OpenSSH MaxAuthTries), and every offered key counts: with
+    /// a password configured only this many agent keys go first.
+    /// </summary>
+    private const int MaxAgentKeysBeforePassword = 3;
+
+    private const int PassphraseAttempts = 3;
+
+    /// <summary>What <see cref="BuildAuthMethodsAsync"/> prepared.</summary>
+    /// <param name="Methods">The methods, in the order to try them.</param>
+    private sealed record AuthPlan(List<AuthenticationMethod> Methods)
+    {
+        /// <summary>A password was configured or the user was asked for one: do not ask again.</summary>
+        public bool AskedForPassword { get; set; }
+    }
+
+    private async Task<AuthPlan> BuildAuthMethodsAsync(
         ConnectionParameters p, string username, string displayHost, CancellationToken ct)
     {
-        var methods = new List<AuthenticationMethod>();
+        var plan = new AuthPlan([]);
 
-        // 1. Explicitly specified private key, otherwise the default keys in ~/.ssh/
-        var keyFiles = new List<IPrivateKeySource>();
-        if (!string.IsNullOrEmpty(p.PrivateKeyPath))
-        {
-            var key = LoadPrivateKey(p.PrivateKeyPath, p.PrivateKeyPassphrase);
-            if (key is null)
-                _logger.LogWarning("Private key {Path} could not be loaded", p.PrivateKeyPath);
-            else
-                keyFiles.Add(key);
-        }
-        if (keyFiles.Count == 0)
-            keyFiles.AddRange(DiscoverDefaultKeys(p.PrivateKeyPassphrase));
-        if (keyFiles.Count > 0)
-            methods.Add(new PrivateKeyAuthenticationMethod(username, [.. keyFiles]));
+        // 1. The configured private key; without one the agent's keys, then the default keys in ~/.ssh/.
+        var password = p.Password;
+        var keys = await FindKeysAsync(p, hasPassword: !string.IsNullOrEmpty(password), ct);
+        if (keys.Count > 0)
+            plan.Methods.Add(new PrivateKeyAuthenticationMethod(username, [.. keys]));
 
         // 2. Password; ask for one when nothing else can authenticate.
-        var password = p.Password;
-        if (string.IsNullOrEmpty(password) && keyFiles.Count == 0)
+        if (string.IsNullOrEmpty(password) && keys.Count == 0)
         {
-            password = await _prompt.PromptTextAsync(
-                new SshTextPrompt(
-                    "Password required",
-                    $"Enter the password for {username}@{displayHost}.",
-                    IsSecret: true,
-                    Watermark: "Password"),
-                ct);
+            password = await AskPasswordAsync(username, displayHost, ct);
+            plan.AskedForPassword = true;
         }
-        if (!string.IsNullOrEmpty(password))
-            methods.Add(new PasswordAuthenticationMethod(username, password));
+        AddPassword(plan, username, password);
+        return plan;
+    }
 
-        // 3. Keyboard-interactive: answer with the password, or ask the user (2FA/OTP prompts).
+    /// <summary>Password and keyboard-interactive authentication with <paramref name="password"/> (may be empty).</summary>
+    private void AddPassword(AuthPlan plan, string username, string? password)
+    {
+        if (!string.IsNullOrEmpty(password))
+        {
+            plan.AskedForPassword = true;
+            plan.Methods.Add(new PasswordAuthenticationMethod(username, password));
+        }
+
+        // Keyboard-interactive: answer with the password, or ask the user (2FA/OTP prompts).
         var keyboard = new KeyboardInteractiveAuthenticationMethod(username);
         keyboard.AuthenticationPrompt += (_, e) =>
         {
             foreach (var prompt in e.Prompts)
             {
-                prompt.Response = !string.IsNullOrEmpty(password) && !prompt.IsEchoed
-                    ? password
-                    : AskBlocking(new SshTextPrompt(
-                        string.IsNullOrEmpty(e.Instruction) ? "Authentication" : e.Instruction,
-                        prompt.Request,
-                        IsSecret: !prompt.IsEchoed)) ?? string.Empty;
+                if (!string.IsNullOrEmpty(password) && !prompt.IsEchoed)
+                {
+                    prompt.Response = password;
+                    continue;
+                }
+                plan.AskedForPassword = true;
+                prompt.Response = AskBlocking(new SshTextPrompt(
+                    string.IsNullOrEmpty(e.Instruction) ? "Authentication" : e.Instruction,
+                    prompt.Request,
+                    IsSecret: !prompt.IsEchoed)) ?? string.Empty;
             }
         };
-        methods.Add(keyboard);
-
-        return methods;
+        plan.Methods.Add(keyboard);
     }
+
+    private Task<string?> AskPasswordAsync(string username, string displayHost, CancellationToken ct) =>
+        _prompt.PromptTextAsync(
+            new SshTextPrompt(
+                "Password required",
+                $"Enter the password for {username}@{displayHost}.",
+                IsSecret: true,
+                Watermark: "Password"),
+            ct);
 
     // Keyboard-interactive prompts are raised on SSH.NET's background thread during Connect().
     private string? AskBlocking(SshTextPrompt prompt) =>
         _prompt.PromptTextAsync(prompt).GetAwaiter().GetResult();
 
-    /// <summary>Loads id_ed25519, id_ecdsa and id_rsa from ~/.ssh/ when present.</summary>
-    private List<IPrivateKeySource> DiscoverDefaultKeys(string? passphrase)
-    {
-        var sshDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".ssh");
-        var keys = new List<IPrivateKeySource>();
-        if (!Directory.Exists(sshDir))
-            return keys;
+    // ── Private keys ──────────────────────────────────────────────────────
 
-        foreach (var name in new[] { "id_ed25519", "id_ecdsa", "id_rsa" })
+    private async Task<List<IPrivateKeySource>> FindKeysAsync(ConnectionParameters p, bool hasPassword, CancellationToken ct)
+    {
+        var agent = SshExtras.IsFalse(p, SshExtras.UseAgent) ? null
+            : p.Extras.TryGetValue(SshExtras.IdentityAgent, out var address) && address.Length > 0 ? new SshAgentClient(address)
+            : SshAgentClient.Find();
+        var agentKeys = agent is null ? [] : await agent.GetKeysAsync(ct);
+
+        var configuredPath = string.IsNullOrEmpty(p.PrivateKeyPath) ? null : ExpandHome(p.PrivateKeyPath);
+        if (configuredPath is not null)
         {
-            var key = LoadPrivateKey(Path.Combine(sshDir, name), passphrase);
+            if (await LoadConfiguredKeyAsync(configuredPath, p.PrivateKeyPassphrase, agentKeys, ct) is { } configured)
+                return [configured];
+            _logger.LogWarning("Private key {Path} could not be loaded", configuredPath);
+        }
+
+        var keys = new List<IPrivateKeySource>(hasPassword ? agentKeys.Take(MaxAgentKeysBeforePassword) : agentKeys);
+        string? encrypted = null;
+        foreach (var path in DefaultKeyFiles())
+        {
+            if (IsHeldBy(agentKeys, path))
+                continue;
+            var key = LoadPrivateKey(path, p.PrivateKeyPassphrase, out var needsPassphrase);
             if (key is not null)
                 keys.Add(key);
+            else if (needsPassphrase)
+                encrypted ??= path;
+        }
+
+        // Only an encrypted default key is left to log in with: ask for its passphrase, as ssh does.
+        if (keys.Count == 0 && !hasPassword && encrypted is not null && encrypted != configuredPath
+            && await UnlockAsync(encrypted, ct) is { } unlocked)
+        {
+            keys.Add(unlocked);
         }
         return keys;
     }
 
-    private PrivateKeyFile? LoadPrivateKey(string path, string? passphrase)
+    private async Task<IPrivateKeySource?> LoadConfiguredKeyAsync(
+        string path, string? passphrase, IReadOnlyList<SshAgentKey> agentKeys, CancellationToken ct)
     {
+        var key = LoadPrivateKey(path, passphrase, out var needsPassphrase);
+        if (key is not null || !needsPassphrase)
+            return key;
+        // The agent has it unlocked already.
+        if (HeldBy(agentKeys, path) is { } held)
+            return held;
+        return await UnlockAsync(path, ct);
+    }
+
+    /// <summary>
+    /// Passphrases entered for key files, for as long as the app runs: reconnecting and other hosts with the same key
+    /// do not ask again. Never stored.
+    /// </summary>
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> Passphrases = new();
+
+    /// <summary>Asks for the passphrase of an encrypted key; null when cancelled or wrong three times.</summary>
+    private async Task<PrivateKeyFile?> UnlockAsync(string path, CancellationToken ct)
+    {
+        if (Passphrases.TryGetValue(path, out var known) && LoadPrivateKey(path, known, out _) is { } unlocked)
+            return unlocked;
+
+        for (var attempt = 1; attempt <= PassphraseAttempts; attempt++)
+        {
+            var passphrase = await _prompt.PromptTextAsync(
+                new SshTextPrompt(
+                    "Passphrase required",
+                    (attempt > 1 ? "That passphrase does not open the key. " : string.Empty)
+                    + $"Enter the passphrase of the private key {path}.",
+                    IsSecret: true,
+                    Watermark: "Passphrase"),
+                ct);
+            if (string.IsNullOrEmpty(passphrase))
+                return null;
+            if (LoadPrivateKey(path, passphrase, out _) is not { } key)
+                continue;
+            Passphrases[path] = passphrase;
+            return key;
+        }
+        return null;
+    }
+
+    private static string ExpandHome(string path) =>
+        path == "~" || path.StartsWith("~/", StringComparison.Ordinal) || path.StartsWith("~\\", StringComparison.Ordinal)
+            ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), path[1..].TrimStart('/', '\\'))
+            : path;
+
+    /// <summary>id_ed25519, id_ecdsa and id_rsa in ~/.ssh/, when present.</summary>
+    private static IEnumerable<string> DefaultKeyFiles()
+    {
+        var sshDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".ssh");
+        return new[] { "id_ed25519", "id_ecdsa", "id_rsa" }
+            .Select(name => Path.Combine(sshDir, name))
+            .Where(File.Exists);
+    }
+
+    private static bool IsHeldBy(IReadOnlyList<SshAgentKey> agentKeys, string path) => HeldBy(agentKeys, path) is not null;
+
+    /// <summary>The agent's copy of a key file, recognised by the public key next to it ("id_ed25519.pub").</summary>
+    private static SshAgentKey? HeldBy(IReadOnlyList<SshAgentKey> agentKeys, string path)
+    {
+        if (agentKeys.Count == 0)
+            return null;
+        try
+        {
+            var fields = File.ReadLines(path + ".pub").FirstOrDefault()?.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            if (fields is not { Length: >= 2 })
+                return null;
+            var publicKey = Convert.FromBase64String(fields[1]);
+            return agentKeys.FirstOrDefault(k => k.PublicKey.AsSpan().SequenceEqual(publicKey));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or FormatException)
+        {
+            return null;
+        }
+    }
+
+    private PrivateKeyFile? LoadPrivateKey(string path, string? passphrase, out bool needsPassphrase)
+    {
+        needsPassphrase = false;
         if (!File.Exists(path))
             return null;
         try
@@ -273,8 +405,9 @@ internal sealed class SshConnector
         }
         catch (Exception ex)
         {
-            // Unsupported format or encrypted with a passphrase we don't have.
-            _logger.LogDebug(ex, "Skipping private key {Path}", path);
+            // Encrypted (without or with the wrong passphrase), or an unsupported format.
+            needsPassphrase = ex is SshPassPhraseNullOrEmptyException || !string.IsNullOrEmpty(passphrase);
+            _logger.LogDebug(ex, "Private key {Path} not loaded", path);
             return null;
         }
     }

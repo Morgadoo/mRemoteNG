@@ -407,6 +407,12 @@ public sealed class ConnectionSettingsViewModel : SettingsPageViewModel
         set => Set(Working.SshKeepAliveEnabled, value, v => Working.SshKeepAliveEnabled = v);
     }
 
+    public bool UseAgent
+    {
+        get => Working.SshUseAgent;
+        set => Set(Working.SshUseAgent, value, v => Working.SshUseAgent = v);
+    }
+
     public decimal? KeepAliveInterval
     {
         get => Working.SshKeepAliveIntervalSeconds;

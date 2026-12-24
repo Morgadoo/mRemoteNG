@@ -42,7 +42,7 @@ public sealed class TerminalSizeEventArgs(int columns, int rows, int pixelWidth,
 public sealed partial class TerminalView : UserControl
 {
     /// <summary>Space between the edge of the control and the text.</summary>
-    private const double Inset = 6;
+    internal const double Inset = 6;
 
     private static readonly TimeSpan SynchronizedOutputTimeout = TimeSpan.FromMilliseconds(150);
     private static readonly TimeSpan BellDuration = TimeSpan.FromMilliseconds(120);
@@ -88,6 +88,9 @@ public sealed partial class TerminalView : UserControl
     }
 
     // ── Public API ─────────────────────────────────────────────────────────
+
+    private const double FallbackCellWidth = 8.4;
+    private const double FallbackCellHeight = 16;
 
     public int TerminalCols { get; private set; } = 80;
     public int TerminalRows { get; private set; } = 24;
@@ -520,13 +523,16 @@ public sealed partial class TerminalView : UserControl
 
     private void UpdateTerminalSize()
     {
-        if (Bounds.Width <= 0 || Bounds.Height <= 0 || _font is not { } font)
+        if (Bounds.Width <= 0 || Bounds.Height <= 0)
             return;
+
+        // Laid out before the font is measured (not attached yet): estimate; attaching corrects it.
+        double cellWidth = _font?.CellWidth ?? FallbackCellWidth, cellHeight = _font?.CellHeight ?? FallbackCellHeight;
 
         // Floor: only report rows/columns that are fully visible, otherwise a TUI paints into a
         // region the view clips and its top rows become unreachable.
-        int cols = Math.Max(10, (int)Math.Floor((Bounds.Width - 2 * Inset) / font.CellWidth));
-        int rows = Math.Max(4, (int)Math.Floor((Bounds.Height - 2 * Inset) / font.CellHeight));
+        int cols = Math.Max(10, (int)Math.Floor((Bounds.Width - 2 * Inset) / cellWidth));
+        int rows = Math.Max(4, (int)Math.Floor((Bounds.Height - 2 * Inset) / cellHeight));
         if (cols == TerminalCols && rows == TerminalRows)
             return;
 
@@ -538,7 +544,7 @@ public sealed partial class TerminalView : UserControl
         TerminalCols = cols;
         TerminalRows = rows;
         TerminalResized?.Invoke(this, new TerminalSizeEventArgs(
-            cols, rows, (int)Math.Round(cols * font.CellWidth), (int)Math.Round(rows * font.CellHeight)));
+            cols, rows, (int)Math.Round(cols * cellWidth), (int)Math.Round(rows * cellHeight)));
         InvalidateVisual();
     }
 }

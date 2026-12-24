@@ -131,6 +131,9 @@
                         <NumericUpDown Width="140" FormatString="0" Value="{Binding KeepAliveInterval}"
                                        Minimum="{Binding MinKeepAlive}" Maximum="{Binding MaxKeepAlive}"/>
                     </ctl:SettingRow>
+                    <ctl:SettingRow Header="{l:Tr SshUseAgent}" Description="{l:Tr SshUseAgentDescription}">
+                        <CheckBox Classes="switch" IsChecked="{Binding UseAgent}"/>
+                    </ctl:SettingRow>
                     <ctl:SettingRow Classes="stacked" Header="{l:Tr DefaultPrivateKeyFileOptional}">
                         <Grid ColumnDefinitions="*,8,Auto">
                             <TextBox Classes="mono" Text="{Binding SshKeyPath}" Watermark="~/.ssh/id_ed25519"/>

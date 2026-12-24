@@ -713,8 +713,7 @@ public sealed class ConnectionTreeViewModel : ReactiveObject
         SyncRootGroups();
         SelectedNode = rootVm;
 
-        _tracker = new ConnectionTreeChangeTracker(model.RootNode,
-            () => _settings?.Current.OpenConnectionsFromLastSession == true);
+        _tracker = new ConnectionTreeChangeTracker(model.RootNode);
         _tracker.DirtyChanged += (_, _) => IsDirty = _tracker.IsDirty;
         IsDirty = false;
         this.RaisePropertyChanged(nameof(CurrentFilePath));

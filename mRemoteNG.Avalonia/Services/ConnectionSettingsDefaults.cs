@@ -1,6 +1,7 @@
 using mRemoteNG.Core.Settings;
 using mRemoteNG.Platform.Security;
 using mRemoteNG.Protocols.Abstractions;
+using mRemoteNG.Protocols.Ssh;
 
 namespace mRemoteNG.Avalonia.Services;
 
@@ -46,6 +47,8 @@ public static class ConnectionSettingsDefaults
         if (isSsh)
         {
             var keepAlive = settings.SshKeepAliveEnabled ? settings.SshKeepAliveIntervalSeconds : 0;
+            if (!settings.SshUseAgent)
+                extras.TryAdd(SshExtras.UseAgent, "false");
             extras.TryAdd(SshKeepAliveSecondsKey, keepAlive.ToString(System.Globalization.CultureInfo.InvariantCulture));
         }
 

@@ -199,6 +199,119 @@ public sealed class SshIntegrationTests : IClassFixture<SshdFixture>, IDisposabl
         }
     }
 
+    private async Task<ConnectionState> ConnectAsync(ConnectionParameters parameters)
+    {
+        _prompt.ConfirmHostKey(Arg.Any<HostKeyPromptRequest>()).Returns(HostKeyDecision.AcceptOnce);
+        using var protocol = NewProtocol(out _);
+        await protocol.ConnectAsync(parameters);
+        var state = protocol.State;
+        await protocol.DisconnectAsync();
+        return state;
+    }
+
+    /// <summary>A key only root's authorized_keys knows, protected with <paramref name="passphrase"/>.</summary>
+    private string NewAuthorizedKey(string passphrase, string type = "ed25519")
+    {
+        var path = Path.Combine(_sshd.Directory, "key-" + Guid.NewGuid().ToString("N"));
+        RunTool("ssh-keygen", ["-q", "-t", type, "-N", passphrase, "-C", "test", "-f", path]);
+        File.AppendAllText(Path.Combine(_sshd.Directory, "authorized_keys"), File.ReadAllText(path + ".pub"));
+        return path;
+    }
+
+    private static void RunTool(string tool, string[] arguments, string? agentSocket = null)
+    {
+        var start = new ProcessStartInfo(tool) { RedirectStandardOutput = true, RedirectStandardError = true };
+        foreach (var argument in arguments)
+            start.ArgumentList.Add(argument);
+        if (agentSocket is not null)
+            start.Environment["SSH_AUTH_SOCK"] = agentSocket;
+        using var process = Process.Start(start)!;
+        var error = process.StandardError.ReadToEnd();
+        process.WaitForExit();
+        process.ExitCode.Should().Be(0, error);
+    }
+
+    [SkippableFact]
+    public async Task EncryptedKey_AsksForThePassphrase_RepeatsWhenWrong_ThenRemembersIt()
+    {
+        Skip.If(_sshd.SkipReason is not null, _sshd.SkipReason);
+        var key = NewAuthorizedKey("open sesame");
+        var parameters = _sshd.Parameters() with { PrivateKeyPath = key };
+        var asked = new List<SshTextPrompt>();
+        _prompt.PromptTextAsync(Arg.Do<SshTextPrompt>(asked.Add), Arg.Any<CancellationToken>()).Returns("wrong", "open sesame");
+
+        (await ConnectAsync(parameters)).Should().Be(ConnectionState.Connected);
+
+        asked.Should().HaveCount(2).And.OnlyContain(p => p.IsSecret && p.Message.Contains(key));
+
+        asked.Clear();
+        (await ConnectAsync(parameters)).Should().Be(ConnectionState.Connected);
+        asked.Should().BeEmpty("the passphrase is remembered while the app runs");
+    }
+
+    [SkippableTheory]
+    [InlineData("ed25519")]
+    [InlineData("rsa")]
+    [InlineData("ecdsa")]
+    public async Task Agent_SignsForAnEncryptedKey_WithoutAnyPrompt(string type)
+    {
+        Skip.If(_sshd.SkipReason is not null, _sshd.SkipReason);
+        Skip.IfNot(File.Exists("/usr/bin/ssh-agent"), "ssh-agent is not installed");
+        var socket = Path.Combine(_sshd.Directory, "agent-" + Guid.NewGuid().ToString("N")[..8]);
+        using var agent = Process.Start(new ProcessStartInfo("ssh-agent")
+        {
+            ArgumentList = { "-D", "-a", socket },
+            RedirectStandardOutput = true,
+        })!;
+        try
+        {
+            for (var i = 0; i < 50 && !File.Exists(socket); i++)
+                await Task.Delay(50);
+
+            // ssh-add reads the passphrase from a terminal, so the agent gets an unencrypted copy.
+            var key = NewAuthorizedKey(string.Empty, type);
+            RunTool("ssh-add", ["-q", key], socket);
+            RunTool("ssh-keygen", ["-q", "-p", "-P", string.Empty, "-N", "secret", "-f", key]);
+            var extras = new Dictionary<string, string> { [SshExtras.IdentityAgent] = socket };
+
+            // The configured key file is recognised in the agent.
+            (await ConnectAsync(_sshd.Parameters(extras: extras) with { PrivateKeyPath = key })).Should().Be(ConnectionState.Connected);
+            // No key configured: the agent's keys are offered.
+            (await ConnectAsync(_sshd.Parameters(extras: extras) with { PrivateKeyPath = null })).Should().Be(ConnectionState.Connected);
+
+            await _prompt.DidNotReceiveWithAnyArgs().PromptTextAsync(default!, default);
+        }
+        finally
+        {
+            agent.Kill();
+        }
+    }
+
+    [SkippableFact]
+    public async Task Agent_NotRunning_IsIgnored()
+    {
+        Skip.If(_sshd.SkipReason is not null, _sshd.SkipReason);
+        var extras = new Dictionary<string, string> { [SshExtras.IdentityAgent] = Path.Combine(_sshd.Directory, "no-agent") };
+
+        (await ConnectAsync(_sshd.Parameters(extras: extras))).Should().Be(ConnectionState.Connected);
+    }
+
+    [SkippableFact]
+    public async Task RejectedKeys_AskForAPasswordOnce()
+    {
+        Skip.If(_sshd.SkipReason is not null, _sshd.SkipReason);
+        var key = Path.Combine(_sshd.Directory, "stranger-" + Guid.NewGuid().ToString("N"));
+        RunTool("ssh-keygen", ["-q", "-t", "ed25519", "-N", string.Empty, "-f", key]);
+        var asked = new List<SshTextPrompt>();
+        _prompt.PromptTextAsync(Arg.Do<SshTextPrompt>(asked.Add), Arg.Any<CancellationToken>()).Returns("guess");
+
+        // This server takes keys only, so the password fails too; what matters is that it was asked for.
+        var connect = () => ConnectAsync(_sshd.Parameters() with { PrivateKeyPath = key });
+
+        await connect.Should().ThrowAsync<Exception>();
+        asked.Should().ContainSingle().Which.Title.Should().Be("Password required");
+    }
+
     [SkippableFact]
     public async Task HostKey_UnknownIsStored_ThenTrustedSilently_ThenTamperedKeyIsRefused()
     {
@@ -268,8 +381,10 @@ public sealed class SshIntegrationTests : IClassFixture<SshdFixture>, IDisposabl
         await WaitForScreenAsync(view, "typed-42");
 
         // Laying the view out at a new size sends window-change to the server
-        view.Measure(new Size(840, 480));
-        view.Arrange(new Rect(0, 0, 840, 480));
+        // (100 x 30 cells of the default size, plus the margin around the text).
+        var size = new Size(840 + 2 * TerminalView.Inset, 480 + 2 * TerminalView.Inset);
+        view.Measure(size);
+        view.Arrange(new Rect(size));
         (view.TerminalCols, view.TerminalRows).Should().Be((100, 30));
         view.RaiseEvent(new TextInputEventArgs { RoutedEvent = InputElement.TextInputEvent, Text = "stty size\r" });
         await WaitForScreenAsync(view, "30 100");

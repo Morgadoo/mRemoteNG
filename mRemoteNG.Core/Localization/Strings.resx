@@ -3014,4 +3014,10 @@ Use “Exit full screen” at the top of that window to bring it back.</value>
   <data name="KeepRunning" xml:space="preserve">
     <value>Continue</value>
   </data>
+  <data name="SshUseAgent" xml:space="preserve">
+    <value>Use the SSH agent</value>
+  </data>
+  <data name="SshUseAgentDescription" xml:space="preserve">
+    <value>Log in with the keys held by ssh-agent, gpg-agent, 1Password or KeePassXC.</value>
+  </data>
 </root>

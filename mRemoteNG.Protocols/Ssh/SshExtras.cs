@@ -41,6 +41,12 @@ public static class SshExtras
     /// <summary>Name of the SSH tunnel connection the session goes through (for display).</summary>
     public const string TunnelVia = "ssh.tunnelVia";
 
+    /// <summary>"false" to leave the user's SSH agent alone (default: its keys are offered).</summary>
+    public const string UseAgent = "ssh.useAgent";
+
+    /// <summary>Socket (Windows: pipe name) of the agent to use instead of the user's, like OpenSSH's IdentityAgent.</summary>
+    public const string IdentityAgent = "ssh.identityAgent";
+
     public static IReadOnlyList<PortForwardSpec> GetForwards(ConnectionParameters parameters) =>
         PortForwardSpec.DeserializeAll(parameters.Extras.GetValueOrDefault(Forwards));
 
@@ -51,6 +57,9 @@ public static class SshExtras
 
     public static bool IsTrue(ConnectionParameters parameters, string key) =>
         parameters.Extras.TryGetValue(key, out var value) && string.Equals(value, "true", StringComparison.OrdinalIgnoreCase);
+
+    public static bool IsFalse(ConnectionParameters parameters, string key) =>
+        parameters.Extras.TryGetValue(key, out var value) && string.Equals(value, "false", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>The host and port the user means: the alias behind a tunnel, otherwise the parameters' own.</summary>
     public static (string Host, int Port) GetDisplayEndpoint(ConnectionParameters parameters)

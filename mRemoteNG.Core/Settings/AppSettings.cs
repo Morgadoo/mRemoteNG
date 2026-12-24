@@ -197,6 +197,9 @@ public sealed class AppSettings
 
     [PersistedSetting("Connections")] public int ConnectTimeoutSeconds { get; set; } = 10;
 
+    /// <summary>Offer the keys of the running SSH agent (ssh-agent, gpg-agent, 1Password…) when logging in with SSH.</summary>
+    [PersistedSetting("Connections")] public bool SshUseAgent { get; set; } = true;
+
     /// <summary>What fills a connection's empty username, password and domain (legacy EmptyCredentials).</summary>
     [PersistedSetting("Connections")] public EmptyCredentialSource EmptyCredentials { get; set; }
 
