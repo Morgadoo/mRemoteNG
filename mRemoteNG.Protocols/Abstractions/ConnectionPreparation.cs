@@ -119,7 +119,16 @@ public sealed class ConnectionPreparer(IEnumerable<IConnectionPreparationStep> s
     public static ConnectionParameters ApplyOptions(ConnectionParameters parameters, ConnectOptions options)
     {
         if (options.NoCredentials)
-            parameters = parameters with { Username = null, Password = null, Domain = null };
+        {
+            // The mark keeps the global default credentials away too.
+            parameters = parameters with
+            {
+                Username = null,
+                Password = null,
+                Domain = null,
+                Extras = new Dictionary<string, string>(parameters.Extras) { [ConnectionParametersFactory.Keys.NoCredentials] = "true" },
+            };
+        }
 
         if (options.ConsoleSession is not null || options.ViewOnly || options.Fullscreen)
         {

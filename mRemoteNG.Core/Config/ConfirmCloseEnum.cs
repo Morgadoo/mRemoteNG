@@ -4,6 +4,9 @@ namespace mRemoteNG.Core.Config
     {
         Never,
         Exit,
-        All
+        All,
+
+        /// <summary>When exiting, and when closing several connections at once (legacy "Multiple").</summary>
+        Multiple
     }
 }

@@ -438,7 +438,11 @@ public sealed class ConnectionTreeViewModel : ReactiveObject
     public ConnectionNodeViewModel? SelectedNode
     {
         get => _selectedNode;
-        set => this.RaiseAndSetIfChanged(ref _selectedNode, value);
+        set
+        {
+            this.RaiseAndSetIfChanged(ref _selectedNode, value);
+            this.RaisePropertyChanged(nameof(CanConnectViewOnly));
+        }
     }
 
     public string SearchFilter
@@ -558,6 +562,7 @@ public sealed class ConnectionTreeViewModel : ReactiveObject
         if (_sessionsDock is not null)
         {
             _sessionsDock.Sessions.CollectionChanged -= OnSessionsChanged;
+            _sessionsDock.PropertyChanged -= OnSessionsDockPropertyChanged;
             foreach (var session in _watchedSessions)
                 session.PropertyChanged -= OnSessionPropertyChanged;
             _watchedSessions.Clear();
@@ -565,7 +570,14 @@ public sealed class ConnectionTreeViewModel : ReactiveObject
         _sessionsDock = sessionsDock;
         _protocolFactory = protocolFactory;
         _sessionsDock.Sessions.CollectionChanged += OnSessionsChanged;
+        _sessionsDock.PropertyChanged += OnSessionsDockPropertyChanged;
         OnSessionsChanged(null, null);
+    }
+
+    private void OnSessionsDockPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(SessionsDockable.ActiveSession))
+            TrackActiveSession();
     }
 
     // ── Open-session dots ─────────────────────────────────────────────────
@@ -701,7 +713,8 @@ public sealed class ConnectionTreeViewModel : ReactiveObject
         SyncRootGroups();
         SelectedNode = rootVm;
 
-        _tracker = new ConnectionTreeChangeTracker(model.RootNode);
+        _tracker = new ConnectionTreeChangeTracker(model.RootNode,
+            () => _settings?.Current.OpenConnectionsFromLastSession == true);
         _tracker.DirtyChanged += (_, _) => IsDirty = _tracker.IsDirty;
         IsDirty = false;
         this.RaisePropertyChanged(nameof(CurrentFilePath));
@@ -828,6 +841,9 @@ public sealed class ConnectionTreeViewModel : ReactiveObject
             return;
         }
 
+        // A folder opens what is not open yet; a single connection shows its open tab.
+        if (options is null && targets.Count > 1)
+            targets = targets.Where(t => _sessionsDock?.SessionOf(t) is null).ToList();
         foreach (var target in targets)
             await ConnectAsync(target, options);
     }
@@ -845,7 +861,10 @@ public sealed class ConnectionTreeViewModel : ReactiveObject
         {
             // Preparation (credential providers, tunnels, …) and errors such as an unsupported
             // protocol are handled and reported by the sessions dock.
-            await _sessionsDock.OpenConnectionAsync(connection, _protocolFactory, options);
+            if (options is null)
+                await _sessionsDock.OpenOrShowConnectionAsync(connection, _protocolFactory);
+            else
+                await _sessionsDock.OpenConnectionAsync(connection, _protocolFactory, options);
         }
         catch (Exception ex)
         {
@@ -861,13 +880,54 @@ public sealed class ConnectionTreeViewModel : ReactiveObject
             node.Name,
             Root is { } root ? ConnectionTreeOperations.PanelNames(root) : ["General"],
             isRdp: targets.Any(t => t.Protocol == CoreProtocolType.RDP),
-            supportsViewOnly: targets.Any(t => t.Protocol is CoreProtocolType.VNC or CoreProtocolType.ARD or CoreProtocolType.RDP))
+            supportsViewOnly: targets.Any(SupportsViewOnly))
         {
             Panel = focusPanel ? node.Model.Panel : string.Empty,
         };
         if (!await ChooseConnectOptions.Handle(dialog)) return;
         await ConnectSelectedAsync(dialog.ToOptions());
     }
+
+    /// <summary>
+    /// A single click on <paramref name="node"/>: opens it or shows its open tab when Options ▸ Connections says
+    /// so (legacy single-click options). True when it did either.
+    /// </summary>
+    public async Task<bool> SingleClickAsync(ConnectionNodeViewModel node)
+    {
+        if (node.IsEditing || !OpensOnSingleClick(node))
+            return false;
+        await ConnectAsync(node.Model, null);
+        return true;
+    }
+
+    /// <summary>A single click on <paramref name="node"/> opens it (or shows its tab), so a double click must not do it again.</summary>
+    public bool OpensOnSingleClick(ConnectionNodeViewModel node) =>
+        !node.IsFolder && _settings?.Current is { } settings
+        && (settings.SingleClickOpensConnection
+            || settings.SingleClickShowsSession && _sessionsDock?.SessionOf(node.Model) is not null);
+
+    /// <summary>Selects the active tab's connection when Options ▸ Connections says so (legacy "track active connection").</summary>
+    private void TrackActiveSession()
+    {
+        if (_settings?.Current.TrackActiveConnection != true || _sessionsDock?.ActiveSession?.Connection is not { } connection
+            || ReferenceEquals(SelectedNode?.Model, connection) || FindNode(connection) is not { } node)
+        {
+            return;
+        }
+        for (var parent = node.Parent; parent is not null; parent = parent.Parent)
+        {
+            if (parent.Model is ContainerInfo { IsExpanded: false } folder)
+                folder.IsExpanded = true;
+        }
+        SelectedNode = node;
+    }
+
+    /// <summary>The selection can be watched without controlling it: VNC, or a folder holding VNC connections.</summary>
+    public bool CanConnectViewOnly => SelectedNode is { } node
+        && ConnectionTreeOperations.ConnectionsToOpen(node.Model).Any(SupportsViewOnly);
+
+    private static bool SupportsViewOnly(ConnectionInfo connection) =>
+        connection.Protocol is CoreProtocolType.VNC or CoreProtocolType.ARD;
 
     /// <summary>Sessions opened from <paramref name="node"/> or (for a folder) any connection below it.</summary>
     public IReadOnlyList<SessionTabViewModel> SessionsOf(ConnectionInfo node)
@@ -996,6 +1056,8 @@ public sealed class ConnectionTreeViewModel : ReactiveObject
         var name = node.EditName.Trim();
         if (name.Length == 0 || name == node.Name) return false;
         node.Model.Name = name;
+        if (_settings?.Current.SetHostnameLikeDisplayName == true && !node.IsFolder)
+            node.Model.Hostname = name;
         return true;
     }
 

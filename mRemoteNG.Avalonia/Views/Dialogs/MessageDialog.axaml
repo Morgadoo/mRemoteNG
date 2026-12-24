@@ -10,13 +10,15 @@
         ShowInTaskbar="False"
         WindowStartupLocation="CenterOwner">
 
-    <Grid RowDefinitions="Auto,Auto,Auto">
+    <Grid RowDefinitions="Auto,Auto,Auto,Auto">
         <ctl:DialogHeader x:Name="Header" Icon="InformationOutline" Title="mRemoteNG"/>
 
         <SelectableTextBlock Grid.Row="1" x:Name="MessageText" Margin="24,16,24,24" TextWrapping="Wrap"
                              Foreground="{DynamicResource TextSecondaryBrush}"/>
 
-        <Border Grid.Row="2" Classes="dialog-footer">
+        <CheckBox Grid.Row="2" x:Name="OptionBox" Margin="24,0,24,16" IsVisible="False"/>
+
+        <Border Grid.Row="3" Classes="dialog-footer">
             <StackPanel x:Name="ButtonPanel" Classes="dialog-actions"/>
         </Border>
     </Grid>

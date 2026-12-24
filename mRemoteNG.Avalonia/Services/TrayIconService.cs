@@ -1,6 +1,7 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
+using mRemoteNG.Core.Container;
 using mRemoteNG.Core.Localization;
 
 namespace mRemoteNG.Avalonia.Services;
@@ -33,6 +34,12 @@ public sealed class TrayIconService : IDisposable
         var showItem = new NativeMenuItem(Localizer.Get("ShowMRemoteNG"));
         showItem.Click += (_, _) => ShowMainWindow();
         menu.Add(showItem);
+
+        // Filled when the menu opens (legacy tray menu "Connections").
+        var connectionsItem = new NativeMenuItem(Localizer.Get("Connections")) { Menu = new NativeMenu() };
+        menu.Add(connectionsItem);
+        UpdateConnections(connectionsItem);
+        menu.NeedsUpdate += (_, _) => UpdateConnections(connectionsItem);
 
         var quickConnectItem = new NativeMenuItem(Localizer.Get("QuickConnect") + "...");
         quickConnectItem.Click += async (_, _) =>
@@ -70,8 +77,45 @@ public sealed class TrayIconService : IDisposable
             return;
         }
 
-        ShowMainWindow();
-        window.Close();
+        if (window is Views.MainWindow main)
+            main.Exit();
+        else
+            window.Close();
+    }
+
+    /// <summary>More than this many connections in one folder are left out: tray menus do not scroll well.</summary>
+    private const int MaxItemsPerFolder = 40;
+
+    /// <summary>Lists the connection tree: folders as submenus, each connection opening (or showing) its session.</summary>
+    private static void UpdateConnections(NativeMenuItem parent)
+    {
+        var tree = (GetMainWindow()?.DataContext as ViewModels.MainWindowViewModel)?.ConnectionTree;
+        parent.Menu = tree?.Root is { } root ? BuildFolder(root, tree) : new NativeMenu();
+        parent.IsEnabled = parent.Menu.Items.Count > 0;
+    }
+
+    internal static NativeMenu BuildFolder(ContainerInfo folder, ViewModels.ConnectionTreeViewModel tree)
+    {
+        var menu = new NativeMenu();
+        foreach (var node in folder.Children.Take(MaxItemsPerFolder))
+        {
+            var item = new NativeMenuItem(node.Name);
+            if (node is ContainerInfo child)
+            {
+                item.Menu = BuildFolder(child, tree);
+                item.IsEnabled = item.Menu.Items.Count > 0;
+            }
+            else
+            {
+                item.Click += async (_, _) =>
+                {
+                    ShowMainWindow();
+                    await tree.ConnectAsync(node, null);
+                };
+            }
+            menu.Add(item);
+        }
+        return menu;
     }
 
     /// <summary>Restores the main window (e.g. after it was minimised to the tray).</summary>
@@ -80,7 +124,8 @@ public sealed class TrayIconService : IDisposable
         var window = GetMainWindow();
         if (window is null) return;
         window.Show();
-        window.WindowState = WindowState.Normal;
+        if (window.WindowState == WindowState.Minimized)
+            window.WindowState = WindowState.Normal;
         window.Activate();
     }
 

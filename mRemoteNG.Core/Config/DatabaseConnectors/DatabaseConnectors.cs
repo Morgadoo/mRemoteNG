@@ -25,14 +25,25 @@ namespace mRemoteNG.Core.Config.DatabaseConnectors
 
         public void Connect()
         {
-            if (!IsConnected)
-                Connection.Open();
+            if (IsConnected)
+                return;
+            CloseBroken();
+            Connection.Open();
         }
 
         public async Task ConnectAsync(CancellationToken cancellationToken = default)
         {
-            if (!IsConnected)
-                await Connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+            if (IsConnected)
+                return;
+            CloseBroken();
+            await Connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+        }
+
+        /// <summary>A connection lost to a network error must be closed before it can be opened again.</summary>
+        private void CloseBroken()
+        {
+            if (Connection.State == ConnectionState.Broken)
+                Connection.Close();
         }
 
         public void Disconnect() => Connection.Close();

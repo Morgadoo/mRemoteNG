@@ -58,6 +58,8 @@ public partial class ConnectionTreeView : UserControl
         Tree.AddHandler(PointerPressedEvent, OnTreePointerPressed, RoutingStrategies.Tunnel);
         Tree.AddHandler(PointerMovedEvent, OnTreePointerMoved, RoutingStrategies.Tunnel);
         Tree.AddHandler(PointerReleasedEvent, (_, _) => _pressPoint = null, RoutingStrategies.Tunnel);
+        Tree.AddHandler(TappedEvent, OnTreeTapped, RoutingStrategies.Bubble);
+        Tree.AddHandler(TextInputEvent, OnTreeTextInput, RoutingStrategies.Bubble);
         Tree.AddHandler(DragDrop.DragOverEvent, OnDragOver);
         Tree.AddHandler(DragDrop.DragLeaveEvent, (_, _) => ClearDropHighlight());
         Tree.AddHandler(DragDrop.DropEvent, OnDrop);
@@ -237,8 +239,35 @@ public partial class ConnectionTreeView : UserControl
     {
         // Folders toggle expansion on double-click; only connections open a session.
         if (e.Source is Visual source && source.FindAncestorOfType<TextBox>(includeSelf: true) is not null) return;
-        if (ViewModel is { SelectedNode: { IsFolder: false } } vm)
+        // The first click of the double click has opened it already.
+        if (ViewModel is { SelectedNode: { IsFolder: false } node } vm && !vm.OpensOnSingleClick(node))
             Execute(vm.ConnectSelectedCommand);
+    }
+
+    private async void OnTreeTapped(object? sender, TappedEventArgs e)
+    {
+        // Not for the row's own buttons or the rename box, and not for Ctrl/Shift clicks.
+        if (e.KeyModifiers != KeyModifiers.None || e.Source is not Visual source
+            || source.FindAncestorOfType<TextBox>(includeSelf: true) is not null
+            || source.FindAncestorOfType<Button>(includeSelf: true) is not null
+            || FindItem(source)?.DataContext is not ConnectionNodeViewModel node || ViewModel is not { } vm)
+        {
+            return;
+        }
+        await vm.SingleClickAsync(node);
+    }
+
+    /// <summary>Typing in the tree starts a search: the text goes to the search box (set by the main window).</summary>
+    public event EventHandler<string>? SearchTyped;
+
+    private void OnTreeTextInput(object? sender, TextInputEventArgs e)
+    {
+        if (e.Source is Visual source && source.FindAncestorOfType<TextBox>(includeSelf: true) is not null)
+            return;
+        if (string.IsNullOrWhiteSpace(e.Text) || SearchTyped is not { } typed)
+            return;
+        typed(this, e.Text);
+        e.Handled = true;
     }
 
     private void OnTreeKeyDown(object? sender, KeyEventArgs e)

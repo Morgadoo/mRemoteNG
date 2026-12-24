@@ -151,13 +151,14 @@
                     <Grid RowDefinitions="Auto,Auto">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*"/>
-                            <ColumnDefinition Width="Auto" MinWidth="220"/>
+                            <ColumnDefinition Width="Auto"/>
                         </Grid.ColumnDefinitions>
                         <StackPanel Name="PART_Text" Spacing="2" VerticalAlignment="Center" Margin="0,0,24,0">
                             <TextBlock Name="PART_Header" Text="{TemplateBinding Header}" TextWrapping="Wrap"/>
                             <TextBlock Name="PART_Description" Classes="caption" Text="{TemplateBinding Description}"
                                        TextWrapping="Wrap" IsVisible="{TemplateBinding HasDescription}"/>
                         </StackPanel>
+                        <Border Name="PART_ControlColumn" Grid.Column="1" MaxHeight="0"/>
                         <ContentPresenter Name="PART_ContentPresenter" Grid.Column="1"
                                           VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
                                           HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
@@ -171,6 +172,10 @@
     </Style>
     <Style Selector="ctl|SettingRow /template/ TextBlock#PART_Header">
         <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
+    </Style>
+    <!-- Reserves the control column, so the texts of all rows wrap at the same place -->
+    <Style Selector="ctl|SettingRow /template/ Border#PART_ControlColumn">
+        <Setter Property="MinWidth" Value="220"/>
     </Style>
     <!-- Wide controls (paths, lists) go under the text -->
     <Style Selector="ctl|SettingRow.stacked">
@@ -203,6 +208,25 @@
     <!-- Nested rows (enabled by the row above) are indented -->
     <Style Selector="ctl|SettingRow.nested /template/ StackPanel#PART_Text">
         <Setter Property="Margin" Value="20,0,24,0"/>
+    </Style>
+    <!-- Narrow windows: more room for the text, and controls wider than a switch below it -->
+    <Style Selector="ctl|SettingRow:narrow /template/ Border#PART_ControlColumn">
+        <Setter Property="MinWidth" Value="0"/>
+    </Style>
+    <Style Selector="ctl|SettingRow:wrapped">
+        <Setter Property="HorizontalContentAlignment" Value="Left"/>
+    </Style>
+    <Style Selector="ctl|SettingRow.stacked:wrapped">
+        <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+    </Style>
+    <Style Selector="ctl|SettingRow:wrapped /template/ ContentPresenter#PART_ContentPresenter">
+        <Setter Property="Grid.Row" Value="1"/>
+        <Setter Property="Grid.Column" Value="0"/>
+        <Setter Property="Grid.ColumnSpan" Value="2"/>
+        <Setter Property="Margin" Value="0,8,0,0"/>
+    </Style>
+    <Style Selector="ctl|SettingRow.nested:wrapped /template/ ContentPresenter#PART_ContentPresenter">
+        <Setter Property="Margin" Value="20,8,0,0"/>
     </Style>
     <!-- No divider above the first row of a card -->
     <Style Selector="Border.settings > StackPanel > ctl|SettingRow:nth-child(1), Border.settings > ctl|SettingRow">

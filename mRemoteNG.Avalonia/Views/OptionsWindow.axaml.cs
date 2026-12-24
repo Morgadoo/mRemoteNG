@@ -13,6 +13,7 @@ public partial class OptionsWindow : Window
     public OptionsWindow()
     {
         InitializeComponent();
+        AdaptToWidth();
         var vm = AppServices.GetRequired<OptionsWindowViewModel>();
         DataContext = vm;
         vm.CloseRequested += () => Close();
@@ -29,6 +30,31 @@ public partial class OptionsWindow : Window
                 (CategoryList.ContainerFromIndex(CategoryList.SelectedIndex) as InputElement)?.Focus(NavigationMethod.Tab);
             }
         };
+    }
+
+    /// <summary>Below this width the navigation shrinks to its icons, leaving the room to the settings.</summary>
+    internal const double NarrowWidth = 720;
+
+    protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
+    {
+        base.OnPropertyChanged(change);
+        if (change.Property == ClientSizeProperty)
+            AdaptToWidth();
+    }
+
+    private void AdaptToWidth()
+    {
+        // The base constructor sets the size before the content exists.
+        if (NavColumn is null || ClientSize.Width <= 0)
+            return;
+
+        var narrow = ClientSize.Width < NarrowWidth;
+        Classes.Set("narrow", narrow);
+        NavColumn.Width = narrow ? 56 : 248;
+        NavHeader.IsVisible = !narrow;
+        CategoryList.Margin = new Thickness(0, narrow ? 12 : 0, 0, 0);
+        PageHost.Margin = narrow ? new Thickness(20, 20, 20, 24) : new Thickness(32, 28, 32, 32);
+        ResetLabel.IsVisible = !narrow;
     }
 
     protected override void OnDataContextChanged(EventArgs e)

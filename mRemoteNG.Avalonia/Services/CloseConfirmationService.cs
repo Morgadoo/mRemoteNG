@@ -15,7 +15,11 @@ public sealed class CloseConfirmationService(AppSettingsService settings)
 {
     /// <summary>True when exiting with <paramref name="openConnections"/> open connections needs confirmation.</summary>
     public bool ShouldConfirmExit(int openConnections) =>
-        openConnections > 0 && settings.Current.ConfirmCloseConnection is ConfirmCloseEnum.Exit or ConfirmCloseEnum.All;
+        openConnections > 0 && settings.Current.ConfirmCloseConnection != ConfirmCloseEnum.Never;
+
+    /// <summary>True when closing <paramref name="connections"/> connections at once needs (one) confirmation.</summary>
+    public bool ShouldConfirmCloseMany(int connections) =>
+        connections > 1 && settings.Current.ConfirmCloseConnection == ConfirmCloseEnum.Multiple || connections > 0 && ShouldConfirmCloseConnection;
 
     /// <summary>True when closing a single connection tab needs confirmation.</summary>
     public bool ShouldConfirmCloseConnection => settings.Current.ConfirmCloseConnection == ConfirmCloseEnum.All;
@@ -26,11 +30,11 @@ public sealed class CloseConfirmationService(AppSettingsService settings)
         if (!ShouldConfirmExit(openConnections))
             return true;
 
-        return await MessageDialog.ConfirmAsync(owner, Localizer.Get("ExitMRemoteNG"),
+        return await AskAsync(owner, Localizer.Get("ExitMRemoteNG"),
             openConnections == 1
                 ? Localizer.Get("ConfirmExitOneConnection")
                 : Localizer.Format("ConfirmExitConnectionsFormat", openConnections),
-            Localizer.Get("Exit"), Localizer.Get("_Cancel"));
+            Localizer.Get("Exit"), ConfirmCloseEnum.Never);
     }
 
     /// <summary>
@@ -42,11 +46,40 @@ public sealed class CloseConfirmationService(AppSettingsService settings)
         if (!ShouldConfirmCloseConnection)
             return true;
 
+        return await AskAsync(owner, Localizer.Get("CloseConnectionTitle"),
+            Localizer.Format("ConfirmCloseConnectionFormat", connectionName), Localizer.Get("_Close"), ConfirmCloseEnum.Multiple);
+    }
+
+    /// <summary>
+    /// Asks once before closing <paramref name="connections"/> connections together (close others, to the right,
+    /// all) when required; returns true when they may be closed.
+    /// </summary>
+    /// <param name="question">The question; "Close N connections?" when null.</param>
+    public async Task<bool> ConfirmCloseManyAsync(int connections, string? question = null, Window? owner = null)
+    {
+        if (!ShouldConfirmCloseMany(connections))
+            return true;
+
+        return await AskAsync(owner, Localizer.Get("CloseConnectionsTitle"),
+            question ?? Localizer.Format("ConfirmCloseManyFormat", connections), Localizer.Get("_Close"), ConfirmCloseEnum.Exit);
+    }
+
+    /// <param name="whenNotAgain">The setting "Don't ask again" steps down to, so that only this kind of question goes away.</param>
+    private async Task<bool> AskAsync(Window? owner, string title, string message, string confirm, ConfirmCloseEnum whenNotAgain)
+    {
         owner ??= (global::Avalonia.Application.Current?.ApplicationLifetime as IClassicDesktopStyleApplicationLifetime)?.MainWindow;
         if (owner is null || !owner.IsVisible)
             return true;
 
-        return await MessageDialog.ConfirmAsync(owner, Localizer.Get("CloseConnectionTitle"),
-            Localizer.Format("ConfirmCloseConnectionFormat", connectionName), Localizer.Get("_Close"), Localizer.Get("_Cancel"));
+        var dialog = new MessageDialog(title, message,
+            new MessageDialogButton(Localizer.Get("_Cancel"), "no", IsCancel: true),
+            new MessageDialogButton(confirm, "yes", IsDefault: true))
+        {
+            CheckBoxText = Localizer.Get("DontAskAgain"),
+        };
+        var confirmed = await dialog.ShowDialog<string?>(owner) == "yes";
+        if (confirmed && dialog.IsChecked)
+            settings.Update(s => s.ConfirmCloseConnection = whenNotAgain);
+        return confirmed;
     }
 }

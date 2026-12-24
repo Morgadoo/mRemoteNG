@@ -1,6 +1,8 @@
 using Avalonia;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Markup.Xaml;
+using Avalonia.Threading;
+using Microsoft.Extensions.Logging;
 using mRemoteNG.Avalonia.Services;
 using mRemoteNG.Avalonia.ViewModels;
 using mRemoteNG.Avalonia.Views;
@@ -14,6 +16,7 @@ public partial class App : Application
 {
     private TrayIconService? _trayService;
     private SingleInstanceGuard? _instanceGuard;
+    private InstanceSignal? _instanceSignal;
 
     public override void Initialize() =>
         AvaloniaXamlLoader.Load(this);
@@ -42,6 +45,8 @@ public partial class App : Application
             if (!isPrimary && settings.Current.SingleInstance)
             {
                 Console.Error.WriteLine("mRemoteNG is already running (single-instance mode is enabled in Options).");
+                if (InstanceSignal.RequestShow(settings.Provider.ApplicationDataDirectory))
+                    Environment.Exit(0);
                 try
                 {
                     AppServices.GetRequired<INotificationService>()
@@ -55,6 +60,17 @@ public partial class App : Application
                 // No window exists yet; leave immediately.
                 Environment.Exit(1);
             }
+
+            if (isPrimary)
+            {
+                _instanceSignal = new InstanceSignal();
+                _instanceSignal.Listen(settings.Provider.ApplicationDataDirectory,
+                    () => Dispatcher.UIThread.Post(TrayIconService.ShowMainWindow));
+            }
+
+            // The smoke test records unhandled exceptions itself: there they must fail the run.
+            if (smokeTest is null)
+                new UnexpectedErrorHandler(desktop, AppServices.GetRequired<ILogger<UnexpectedErrorHandler>>()).Attach();
 
             var runtime = AppServices.GetRequired<AppSettingsRuntime>();
 
@@ -90,6 +106,7 @@ public partial class App : Application
             desktop.Exit += (_, _) =>
             {
                 _trayService.Dispose();
+                _instanceSignal?.Dispose();
                 _instanceGuard.Dispose();
             };
         }

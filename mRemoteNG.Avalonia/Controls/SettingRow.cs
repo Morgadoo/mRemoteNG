@@ -1,5 +1,6 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Metadata;
 
 namespace mRemoteNG.Avalonia.Controls;
 
@@ -10,6 +11,11 @@ namespace mRemoteNG.Avalonia.Controls;
 /// <c>Border.settings</c> card are separated by dividers. Template: Themes/Dialogs.axaml.
 /// <code>&lt;ctl:SettingRow Header="{l:Tr Theme}" Description="…"&gt;&lt;ComboBox …/&gt;&lt;/ctl:SettingRow&gt;</code>
 /// </summary>
+/// <remarks>
+/// In a narrow window (<c>:narrow</c>) the text gets the room the control does not need, and any control wider
+/// than a switch moves below the text (<c>:wrapped</c>).
+/// </remarks>
+[PseudoClasses(":narrow", ":wrapped")]
 public class SettingRow : ContentControl
 {
     public static readonly StyledProperty<string?> HeaderProperty =
@@ -20,6 +26,9 @@ public class SettingRow : ContentControl
 
     public static readonly DirectProperty<SettingRow, bool> HasDescriptionProperty =
         AvaloniaProperty.RegisterDirect<SettingRow, bool>(nameof(HasDescription), r => r.HasDescription);
+
+    /// <summary>Rows less wide than this are <c>:narrow</c>.</summary>
+    public const double NarrowWidth = 460;
 
     private bool _hasDescription;
 
@@ -46,5 +55,14 @@ public class SettingRow : ContentControl
         base.OnPropertyChanged(change);
         if (change.Property == DescriptionProperty)
             HasDescription = !string.IsNullOrWhiteSpace(Description);
+        else if (change.Property == BoundsProperty || change.Property == ContentProperty)
+            UpdateWidthClasses();
+    }
+
+    private void UpdateWidthClasses()
+    {
+        var narrow = Bounds.Width is > 0 and < NarrowWidth;
+        PseudoClasses.Set(":narrow", narrow);
+        PseudoClasses.Set(":wrapped", narrow && Content is not CheckBox);
     }
 }

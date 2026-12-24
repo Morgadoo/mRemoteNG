@@ -2955,4 +2955,63 @@ Use “Exit full screen” at the top of that window to bring it back.</value>
   <data name="TerminalPasteConfirm" xml:space="preserve">
     <value>Paste</value>
   </data>
+  <data name="ShellToggleSidebarTip" xml:space="preserve">
+    <value>Show or hide the connection tree (Ctrl+Shift+T)</value>
+  </data>
+  <data name="DontAskAgain" xml:space="preserve">
+    <value>Don't ask again</value>
+  </data>
+  <data name="CloseConnectionsTitle" xml:space="preserve">
+    <value>Close connections</value>
+  </data>
+  <data name="ConfirmCloseManyFormat" xml:space="preserve">
+    <value>Close {0} connections?</value>
+  </data>
+  <data name="ConfirmCloseOnExitAndSeveral" xml:space="preserve">
+    <value>On exit and when closing several at once</value>
+  </data>
+  <data name="QuickConnectHistoryTip" xml:space="preserve">
+    <value>Recent quick connects (Down)</value>
+  </data>
+  <data name="ClearQuickConnectHistory" xml:space="preserve">
+    <value>Clear history</value>
+  </data>
+  <data name="StartFullScreenDescription" xml:space="preserve">
+    <value>F11 leaves full screen.</value>
+  </data>
+  <data name="CloseToTrayDescription" xml:space="preserve">
+    <value>Exit in the File menu or the tray menu ends mRemoteNG.</value>
+  </data>
+  <data name="EmptyCredentialsConfigured" xml:space="preserve">
+    <value>The defaults below</value>
+  </data>
+  <data name="EmptyCredentialsCurrentUser" xml:space="preserve">
+    <value>My logon name on this computer</value>
+  </data>
+  <data name="DefaultPassword" xml:space="preserve">
+    <value>Default password</value>
+  </data>
+  <data name="DefaultPasswordDescription" xml:space="preserve">
+    <value>For SSH and RDP connections without a password that use the default user name. Stored encrypted.</value>
+  </data>
+  <data name="DefaultDomain" xml:space="preserve">
+    <value>Default domain (RDP)</value>
+  </data>
+  <data name="TreeBehaviour" xml:space="preserve">
+    <value>Connection tree</value>
+  </data>
+  <data name="UnexpectedErrorTitle" xml:space="preserve">
+    <value>Something went wrong</value>
+  </data>
+  <data name="UnhandledErrorFormat" xml:space="preserve">
+    <value>mRemoteNG hit an unexpected error and will try to carry on. Your open sessions are kept; save your connections if you changed them.
+
+{0}</value>
+  </data>
+  <data name="CopyDetails" xml:space="preserve">
+    <value>Copy details</value>
+  </data>
+  <data name="KeepRunning" xml:space="preserve">
+    <value>Continue</value>
+  </data>
 </root>

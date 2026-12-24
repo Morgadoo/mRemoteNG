@@ -119,6 +119,9 @@
                     <ctl:SettingRow Header="{l:Tr ShowStatusBar}">
                         <CheckBox Classes="switch" IsChecked="{Binding ShowStatusBar}"/>
                     </ctl:SettingRow>
+                    <ctl:SettingRow Header="{l:Tr ShowFullConsFilePath}">
+                        <CheckBox Classes="switch" IsChecked="{Binding ShowFullPathInTitle}"/>
+                    </ctl:SettingRow>
                 </StackPanel>
             </Border>
         </StackPanel>

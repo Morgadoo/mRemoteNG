@@ -12,8 +12,9 @@
         <!-- Default ports: protocol chip + port, two columns -->
         <Style Selector="Grid.ports > NumericUpDown">
             <Setter Property="FormatString" Value="0"/>
-            <Setter Property="Width" Value="140"/>
-            <Setter Property="HorizontalAlignment" Value="Right"/>
+            <Setter Property="MaxWidth" Value="140"/>
+            <Setter Property="MinWidth" Value="0"/>
+            <Setter Property="HorizontalAlignment" Value="Stretch"/>
         </Style>
         <Style Selector="Grid.ports > ctl|ProtocolChip">
             <Setter Property="HorizontalAlignment" Value="Left"/>
@@ -47,8 +48,48 @@
                         <NumericUpDown Width="140" FormatString="0" Value="{Binding ConnectTimeout}"
                                        Minimum="{Binding MinTimeout}" Maximum="{Binding MaxTimeout}"/>
                     </ctl:SettingRow>
-                    <ctl:SettingRow Header="{l:Tr DefaultUsername}">
-                        <TextBox Width="220" Text="{Binding DefaultUsername}" Watermark="{l:Tr NoneInParentheses}"/>
+                </StackPanel>
+            </Border>
+        </StackPanel>
+
+        <StackPanel Classes="settings-group">
+            <TextBlock Text="{l:Tr Credentials}" Classes="h2"/>
+            <Border Classes="settings">
+                <StackPanel>
+                    <ctl:SettingRow Header="{l:Tr EmptyUsernamePasswordDomainFields}">
+                        <ComboBox Width="280" ItemsSource="{Binding EmptyCredentialsChoices}"
+                                  SelectedItem="{Binding SelectedEmptyCredentials}"/>
+                    </ctl:SettingRow>
+                    <ctl:SettingRow Header="{l:Tr DefaultUsername}" IsVisible="{Binding UsesConfiguredCredentials}">
+                        <TextBox Width="280" Text="{Binding DefaultUsername}" Watermark="{l:Tr NoneInParentheses}"/>
+                    </ctl:SettingRow>
+                    <ctl:SettingRow Header="{l:Tr DefaultPassword}" Description="{l:Tr DefaultPasswordDescription}"
+                                    IsVisible="{Binding UsesConfiguredCredentials}">
+                        <TextBox x:Name="DefaultPasswordBox" Width="280" Text="{Binding DefaultPassword}" PasswordChar="•"
+                                 Watermark="{l:Tr NoneInParentheses}"/>
+                    </ctl:SettingRow>
+                    <ctl:SettingRow Header="{l:Tr DefaultDomain}" IsVisible="{Binding UsesConfiguredCredentials}">
+                        <TextBox Width="280" Text="{Binding DefaultDomain}" Watermark="{l:Tr NoneInParentheses}"/>
+                    </ctl:SettingRow>
+                </StackPanel>
+            </Border>
+        </StackPanel>
+
+        <StackPanel Classes="settings-group">
+            <TextBlock Text="{l:Tr TreeBehaviour}" Classes="h2"/>
+            <Border Classes="settings">
+                <StackPanel>
+                    <ctl:SettingRow Header="{l:Tr SingleClickOnConnectionOpensIt}">
+                        <CheckBox Classes="switch" IsChecked="{Binding SingleClickOpensConnection}"/>
+                    </ctl:SettingRow>
+                    <ctl:SettingRow Header="{l:Tr SingleClickOnOpenConnectionSwitchesToIt}">
+                        <CheckBox Classes="switch" IsChecked="{Binding SingleClickShowsSession}"/>
+                    </ctl:SettingRow>
+                    <ctl:SettingRow Header="{l:Tr TrackActiveConnectionInConnectionTree}">
+                        <CheckBox Classes="switch" IsChecked="{Binding TrackActiveConnection}"/>
+                    </ctl:SettingRow>
+                    <ctl:SettingRow Header="{l:Tr SetHostnameLikeDisplayName}">
+                        <CheckBox Classes="switch" IsChecked="{Binding SetHostnameLikeDisplayName}"/>
                     </ctl:SettingRow>
                 </StackPanel>
             </Border>
@@ -57,7 +98,7 @@
         <StackPanel Classes="settings-group">
             <TextBlock Text="{l:Tr DefaultPortsSection}" Classes="h2"/>
             <Border Classes="settings" Padding="16">
-                <Grid Classes="ports" ColumnDefinitions="88,Auto,*,88,Auto" RowDefinitions="Auto,8,Auto,8,Auto,8,Auto">
+                <Grid Classes="ports" ColumnDefinitions="72,*,16,72,*" RowDefinitions="Auto,8,Auto,8,Auto,8,Auto">
                     <ctl:ProtocolChip Grid.Row="0" Grid.Column="0" Protocol="SSH2" Text="SSH"/>
                     <NumericUpDown Grid.Row="0" Grid.Column="1" Value="{Binding SshPort}" Minimum="{Binding MinPort}" Maximum="{Binding MaxPort}"/>
                     <ctl:ProtocolChip Grid.Row="0" Grid.Column="3" Protocol="RDP"/>

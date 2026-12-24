@@ -143,7 +143,7 @@
                         <MenuItem Header="{l:Tr ConnectNoCredentials}" Command="{Binding ConnectWithPresetCommand}"
                                   CommandParameter="{x:Static vm:ConnectPreset.NoCredentials}"/>
                         <MenuItem Header="{l:Tr ChoosePanelBeforeConnecting, Suffix='...'}" Command="{Binding ConnectChoosePanelCommand}"/>
-                        <MenuItem Header="{l:Tr ConnectInViewOnlyMode, English='Connect in view-only mode'}" Command="{Binding ConnectWithPresetCommand}"
+                        <MenuItem Header="{l:Tr ConnectInViewOnlyMode, English='Connect in view-only mode'}" IsEnabled="{Binding CanConnectViewOnly}" Command="{Binding ConnectWithPresetCommand}"
                                   CommandParameter="{x:Static vm:ConnectPreset.ViewOnly}"/>
                     </MenuItem>
                     <MenuItem Header="{l:Tr Disconnect}" Command="{Binding DisconnectCommand}"/>

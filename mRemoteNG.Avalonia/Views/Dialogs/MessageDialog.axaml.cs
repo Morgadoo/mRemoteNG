@@ -72,6 +72,20 @@ public partial class MessageDialog : Window
         };
     }
 
+    /// <summary>Text of an optional check box below the message ("Don't ask again"); null hides it.</summary>
+    public string? CheckBoxText
+    {
+        get => OptionBox.Content as string;
+        init
+        {
+            OptionBox.Content = value;
+            OptionBox.IsVisible = !string.IsNullOrEmpty(value);
+        }
+    }
+
+    /// <summary>The check box is ticked.</summary>
+    public bool IsChecked => OptionBox.IsChecked == true;
+
     /// <summary>Asks a yes/no question; true for Yes.</summary>
     /// <param name="yesLabel">The confirming button; "Yes" (in the UI language) when null.</param>
     /// <param name="noLabel">The cancelling button; "No" (in the UI language) when null.</param>

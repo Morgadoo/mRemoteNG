@@ -33,6 +33,9 @@
                     <ctl:SettingRow Header="{l:Tr StartMinimisedToTheSystemTrayWhen}">
                         <CheckBox Classes="switch" IsChecked="{Binding StartMinimized}"/>
                     </ctl:SettingRow>
+                    <ctl:SettingRow Header="{l:Tr StartFullScreen}" Description="{l:Tr StartFullScreenDescription}">
+                        <CheckBox Classes="switch" IsChecked="{Binding StartFullScreen}"/>
+                    </ctl:SettingRow>
                 </StackPanel>
             </Border>
         </StackPanel>
@@ -63,6 +66,9 @@
                                     Description="{l:Tr RequiresADesktopEnvironmentWithASystem}"
                                     IsEnabled="{Binding ShowTrayIcon}">
                         <CheckBox Classes="switch" IsChecked="{Binding MinimizeToTray}"/>
+                    </ctl:SettingRow>
+                    <ctl:SettingRow Header="{l:Tr CloseToSysTray}" Description="{l:Tr CloseToTrayDescription}" IsEnabled="{Binding ShowTrayIcon}">
+                        <CheckBox Classes="switch" IsChecked="{Binding CloseToTray}"/>
                     </ctl:SettingRow>
                 </StackPanel>
             </Border>

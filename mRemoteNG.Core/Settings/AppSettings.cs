@@ -370,6 +370,9 @@ public sealed class AppSettings
     /// <summary>Constant ids of the connections opened most recently, one per line, most recent first (not shown in the UI).</summary>
     [PersistedSetting("Layout")] public string RecentConnections { get; set; } = string.Empty;
 
+    /// <summary>Addresses opened with quick connect, one per line, most recent first; no passwords (not shown in Options).</summary>
+    [PersistedSetting("Layout")] public string QuickConnectHistory { get; set; } = string.Empty;
+
     // ── Update proxy ─────────────────────────────────────────────────────
 
     /// <summary>Use a custom proxy for the update check and download (otherwise the system proxy).</summary>

@@ -274,7 +274,8 @@
         <Setter Property="SelectionBrush" Value="{DynamicResource AccentBrush}"/>
         <Setter Property="SelectionForegroundBrush" Value="{DynamicResource OnAccentBrush}"/>
     </Style>
-    <Style Selector="TextBox /template/ TextBlock#PART_Watermark, TextBox /template/ TextBlock#PART_FloatingWatermark">
+    <!-- ":empty" makes these setters triggers: a plain style loses to the 50 % opacity set in the Fluent template -->
+    <Style Selector="TextBox:empty /template/ TextBlock#PART_Watermark, TextBox /template/ TextBlock#PART_FloatingWatermark">
         <Setter Property="Opacity" Value="1"/>
         <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}"/>
     </Style>

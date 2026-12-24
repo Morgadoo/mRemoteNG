@@ -148,7 +148,8 @@ public static class AppServices
         // Global connection defaults, for connections the protocol layer opens itself (SSH tunnels)
         services.AddSingleton<IConnectionDefaults>(sp => new DelegateConnectionDefaults(
             parameters => Services.ConnectionSettingsDefaults.WithDefaults(
-                sp.GetRequiredService<mRemoteNG.Core.Settings.AppSettingsService>().Current, parameters)));
+                sp.GetRequiredService<mRemoteNG.Core.Settings.AppSettingsService>().Current, parameters,
+                sp.GetService<mRemoteNG.Platform.Security.ICryptoProvider>())));
 
         // External tools: log panel, IntApp tabs and default user name wired in (registered before the protocol
         // defaults, which only add what is missing).

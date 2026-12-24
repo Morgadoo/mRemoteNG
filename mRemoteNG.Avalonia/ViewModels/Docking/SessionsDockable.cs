@@ -4,6 +4,7 @@ using mRemoteNG.Avalonia.Services;
 using mRemoteNG.Core.Connection;
 using mRemoteNG.Core.Localization;
 using mRemoteNG.Core.Settings;
+using mRemoteNG.Platform.Security;
 using mRemoteNG.Protocols.Abstractions;
 
 namespace mRemoteNG.Avalonia.ViewModels.Docking;
@@ -22,6 +23,7 @@ public sealed class SessionsDockable : Document
     private readonly AppSettingsService? _settings;
     private readonly CloseConfirmationService? _closeConfirmation;
     private readonly ConnectionPreparer? _preparer;
+    private readonly ICryptoProvider? _crypto;
     private readonly Dictionary<SessionTabViewModel, CancellationTokenSource> _reconnectLoops = [];
     private SessionPanelViewModel? _activePanel;
     private PanelArrangement _arrangement = PanelArrangement.Tabbed;
@@ -38,8 +40,10 @@ public sealed class SessionsDockable : Document
         LogPanelDockable log,
         AppSettingsService? settings = null,
         CloseConfirmationService? closeConfirmation = null,
-        ConnectionPreparer? preparer = null) : this()
+        ConnectionPreparer? preparer = null,
+        ICryptoProvider? crypto = null) : this()
     {
+        _crypto = crypto;
         _log = log;
         _settings = settings;
         _closeConfirmation = closeConfirmation;
@@ -503,6 +507,33 @@ public sealed class SessionsDockable : Document
         return await OpenAsync(prepared.Parameters, factory, connection, options, prepared, panelName, ct);
     }
 
+    /// <summary>
+    /// Connecting to a node that already has a tab shows that tab (legacy behaviour) and, when it is no longer
+    /// connected, reconnects it. "Duplicate tab" and "Connect with options" open a second session.
+    /// </summary>
+    public async Task OpenOrShowConnectionAsync(ConnectionInfo connection, IProtocolFactory factory, CancellationToken ct = default)
+    {
+        if (SessionOf(connection) is not { } open)
+        {
+            await OpenConnectionAsync(connection, factory, null, ct);
+            return;
+        }
+
+        ActiveSession = open;
+        if (open.Protocol.State is ConnectionState.Disconnected or ConnectionState.Error && CanReconnect(open)
+            && !_reconnectLoops.ContainsKey(open))
+        {
+            await ReconnectSessionAsync(open, ct);
+        }
+    }
+
+    /// <summary>The tab of <paramref name="connection"/>: the active one when it has several, null when none is open.</summary>
+    public SessionTabViewModel? SessionOf(ConnectionInfo connection) =>
+        ReferenceEquals(ActiveSession?.Connection, connection)
+            ? ActiveSession
+            : Sessions.FirstOrDefault(s => ReferenceEquals(s.Connection, connection) && s.IsConnected)
+              ?? Sessions.FirstOrDefault(s => ReferenceEquals(s.Connection, connection));
+
     private async Task<string?> ResolvePanelNameAsync(ConnectionInfo connection, ConnectOptions options)
     {
         if (!string.IsNullOrWhiteSpace(options.Panel))
@@ -535,7 +566,7 @@ public sealed class SessionsDockable : Document
         var source = parameters;
         // Global defaults (port, username, SSH key, timeout, keep-alive) for anything left unset.
         if (_settings is not null)
-            parameters = _settings.Current.WithDefaults(parameters);
+            parameters = _settings.Current.WithDefaults(parameters, _crypto);
 
         IProtocol protocol;
         try
@@ -677,7 +708,11 @@ public sealed class SessionsDockable : Document
     public async Task CloseOtherSessionsAsync(SessionTabViewModel keep)
     {
         if (keep.Panel is not { } panel) return;
-        foreach (var session in panel.Sessions.Where(s => !ReferenceEquals(s, keep)).ToList())
+        var others = panel.Sessions.Where(s => !ReferenceEquals(s, keep)).ToList();
+        if (!await ConfirmCloseManyAsync(others.Count,
+                Localizer.Format("ConfirmCloseConnectionOthersInstruction", keep.DisplayTitle)))
+            return;
+        foreach (var session in others)
             await CloseSessionAsync(session);
         panel.ActiveSession = keep;
     }
@@ -688,15 +723,23 @@ public sealed class SessionsDockable : Document
         if (anchor.Panel is not { } panel) return;
         var index = panel.Sessions.IndexOf(anchor);
         if (index < 0) return;
-        foreach (var session in panel.Sessions.Skip(index + 1).ToList())
+        var right = panel.Sessions.Skip(index + 1).ToList();
+        if (!await ConfirmCloseManyAsync(right.Count))
+            return;
+        foreach (var session in right)
             await CloseSessionAsync(session);
     }
 
     public async Task CloseAllSessionsAsync()
     {
+        if (!await ConfirmCloseManyAsync(Sessions.Count))
+            return;
         foreach (var session in Sessions.ToList())
             await CloseSessionAsync(session);
     }
+
+    private async Task<bool> ConfirmCloseManyAsync(int count, string? question = null) =>
+        _closeConfirmation is null || await _closeConfirmation.ConfirmCloseManyAsync(count, question);
 
     /// <summary>Opens another session with the same connection, options and panel.</summary>
     public async Task<SessionTabViewModel?> DuplicateSessionAsync(SessionTabViewModel session, CancellationToken ct = default)
@@ -772,7 +815,7 @@ public sealed class SessionsDockable : Document
                 parameters = session.SourceParameters;
             }
             if (_settings is not null)
-                parameters = _settings.Current.WithDefaults(parameters);
+                parameters = _settings.Current.WithDefaults(parameters, _crypto);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {

@@ -8,6 +8,23 @@
          Geometry only; colours are palette tokens. Included by MainWindow.axaml.
     ════════════════════════════════════════════════════════════════════════════════════ -->
 
+    <!-- ── Window width classes (set by MainWindow from its width) ───────────────────────────
+         Window.compact  below 1100 px: tool names and key hints go
+         Window.narrow   below 760 px: the sidebar opens on demand, what the menus also offer goes
+         Window.tiny     below 600 px: quick connect keeps only the address (rdp://host picks a protocol) -->
+    <Style Selector="Window.compact :is(Control).roomy-only, Window.narrow :is(Control).wide-only, Window.tiny :is(Control).spacious-only">
+        <Setter Property="IsVisible" Value="False"/>
+    </Style>
+    <Style Selector=":is(Control).narrow-only">
+        <Setter Property="IsVisible" Value="False"/>
+    </Style>
+    <Style Selector="Window.narrow :is(Control).narrow-only">
+        <Setter Property="IsVisible" Value="True"/>
+    </Style>
+    <Style Selector="Window.narrow Border.header-divider">
+        <Setter Property="Margin" Value="4,0"/>
+    </Style>
+
     <!-- ── Menu bar: slimmer than the default (28 px), items 24 high ───────────────────── -->
     <Style Selector="Menu.main-menu">
         <Setter Property="Padding" Value="4,2"/>

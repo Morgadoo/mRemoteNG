@@ -91,6 +91,10 @@ public sealed class AppSettingsRuntime : IDisposable
 
         if (_settings.Current.StartMinimized || _arguments.StartMinimized)
             mainWindow.WindowState = WindowState.Minimized;
+        else if (_settings.Current.StartFullScreen && mainWindow.DataContext is ViewModels.MainWindowViewModel { IsFullScreen: false } vm)
+            mainWindow.Opened += (_, _) => vm.IsFullScreen = true;
+        if (mainWindow is Views.MainWindow shell)
+            shell.HideInsteadOfClose = () => _settings.Current.CloseToTray && _settings.Current.ShowTrayIcon && _tray?.IsVisible == true;
         mainWindow.Opened += OnMainWindowOpened;
         _settings.Changed += OnSettingsChanged;
 

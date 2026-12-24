@@ -32,6 +32,19 @@ public sealed class ExternalToolCommandItem(ExternalTool tool, Bitmap? icon, Rea
         : Localizer.Format("ExternalToolTipFormat", Tool.DisplayName);
 }
 
+/// <summary>How much of the header the External Tools toolbar may use.</summary>
+public enum ExternalToolsRoom
+{
+    /// <summary>Icons and, when wanted, names.</summary>
+    Full,
+
+    /// <summary>Icons only.</summary>
+    IconsOnly,
+
+    /// <summary>Only the "⋯" menu.</summary>
+    MenuOnly,
+}
+
 /// <summary>
 /// The External Tools toolbar (legacy ExternalToolsToolStrip): one button per tool marked "Show on toolbar" for this
 /// OS, running it for the connection selected in the tree. Rebuilt whenever the tool list changes.
@@ -42,6 +55,7 @@ public sealed class ExternalToolsToolbarViewModel : ReactiveObject
     private readonly Func<ConnectionInfo?> _selectedConnection;
     private readonly AppSettingsService? _settings;
     private bool _showText = true;
+    private ExternalToolsRoom _room;
 
     public ExternalToolsToolbarViewModel(ExternalToolsService service, Func<ConnectionInfo?> selectedConnection, AppSettingsService? settings = null)
     {
@@ -84,7 +98,25 @@ public sealed class ExternalToolsToolbarViewModel : ReactiveObject
             if (_showText == value)
                 return;
             this.RaiseAndSetIfChanged(ref _showText, value);
+            this.RaisePropertyChanged(nameof(AreNamesShown));
             _settings?.Update(s => s.ShowExternalToolsText = value);
+        }
+    }
+
+    /// <summary>The names are shown: wanted, and the window has room for them.</summary>
+    public bool AreNamesShown => ShowText && Room == ExternalToolsRoom.Full;
+
+    /// <summary>How much room the window leaves for the toolbar (set by the view).</summary>
+    public ExternalToolsRoom Room
+    {
+        get => _room;
+        set
+        {
+            if (_room == value)
+                return;
+            this.RaiseAndSetIfChanged(ref _room, value);
+            this.RaisePropertyChanged(nameof(AreNamesShown));
+            Arrange();
         }
     }
 
@@ -118,8 +150,15 @@ public sealed class ExternalToolsToolbarViewModel : ReactiveObject
         Buttons.Clear();
         foreach (var tool in _service.ToolbarTools)
             Buttons.Add(CreateItem(_service, tool, _selectedConnection));
+        Arrange();
+    }
+
+    /// <summary>Splits the tools between buttons and the overflow menu.</summary>
+    private void Arrange()
+    {
         // An overflow menu holding a single tool would save nothing: show it inline instead.
-        var inline = Buttons.Count <= MaxInlineButtons + 1 ? Buttons.Count : MaxInlineButtons;
+        var limit = Room == ExternalToolsRoom.MenuOnly ? 0 : MaxInlineButtons;
+        var inline = Buttons.Count <= limit + 1 ? Buttons.Count : limit;
         InlineButtons = Buttons.Take(inline).ToList();
         OverflowButtons = Buttons.Skip(inline).ToList();
         this.RaisePropertyChanged(nameof(HasButtons));

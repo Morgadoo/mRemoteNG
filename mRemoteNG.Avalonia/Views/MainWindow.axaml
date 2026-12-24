@@ -14,8 +14,8 @@
         Title="{Binding Title}"
         Width="1280"
         Height="800"
-        MinWidth="800"
-        MinHeight="500"
+        MinWidth="480"
+        MinHeight="360"
         WindowStartupLocation="CenterScreen"
         Icon="avares://mRemoteNG.Avalonia/Assets/Icons/mRemoteNG.ico">
 
@@ -84,7 +84,7 @@
                 <MenuItem Header="{l:Tr ShellFindConnection}" Command="{Binding FindConnectionCommand}" InputGesture="Ctrl+F"/>
                 <Separator/>
                 <MenuItem Header="{l:Tr ConnectionTree}" ToggleType="CheckBox"
-                          IsChecked="{Binding IsConnectionTreeVisible, Mode=OneWay}"
+                          IsChecked="{Binding IsSidebarShown, Mode=OneWay}"
                           Command="{Binding ToggleConnectionTreeCommand}" InputGesture="Ctrl+Shift+T"/>
                 <MenuItem Header="{l:Tr LogPanel}" ToggleType="CheckBox"
                           IsChecked="{Binding IsLogPanelVisible, Mode=OneWay}"
@@ -184,8 +184,12 @@
         <Border x:Name="HeaderBar" DockPanel.Dock="Top" Classes="toolbar header">
             <Grid ColumnDefinitions="Auto,*,Auto,Auto" VerticalAlignment="Center">
 
-                <!-- New ▾ / Open / Save -->
+                <!-- Sidebar, New ▾ / Open / Save -->
                 <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
+                    <Button x:Name="SidebarButton" Classes="icon header-icon" Command="{Binding ToggleConnectionTreeCommand}"
+                            ToolTip.Tip="{l:Tr ShellToggleSidebarTip}">
+                        <mi:MaterialIcon Kind="PageLayoutSidebarLeft"/>
+                    </Button>
                     <StackPanel Orientation="Horizontal">
                         <Button x:Name="NewConnectionButton" Classes="icon header-icon"
                                 Command="{Binding NewConnectionCommand}"
@@ -213,11 +217,11 @@
                             </Button.Flyout>
                         </Button>
                     </StackPanel>
-                    <Button Classes="icon header-icon" Command="{Binding OpenConnectionFileCommand}"
+                    <Button Classes="icon header-icon wide-only" Command="{Binding OpenConnectionFileCommand}"
                             ToolTip.Tip="{l:Tr OpenConnectionFileCtrlO}">
                         <mi:MaterialIcon Kind="FolderOpenOutline"/>
                     </Button>
-                    <Button Classes="icon header-icon" Command="{Binding SaveConnectionFileCommand}"
+                    <Button Classes="icon header-icon wide-only" Command="{Binding SaveConnectionFileCommand}"
                             ToolTip.Tip="{l:Tr SaveCtrlS}">
                         <mi:MaterialIcon Kind="ContentSaveOutline"/>
                     </Button>
@@ -225,10 +229,10 @@
                 </StackPanel>
 
                 <!-- Quick connect: an address bar (protocol glyph · host[:port] · protocol) + Connect -->
-                <Grid Grid.Column="1" ColumnDefinitions="*,Auto" MaxWidth="600" MinWidth="280"
+                <Grid Grid.Column="1" ColumnDefinitions="*,Auto" MaxWidth="600"
                       HorizontalAlignment="Stretch" VerticalAlignment="Center" Margin="4,0">
                     <Border x:Name="QuickConnectBar" Classes="address-bar">
-                        <Grid ColumnDefinitions="Auto,*,Auto,Auto">
+                        <Grid ColumnDefinitions="Auto,*,Auto,Auto,Auto">
                             <mi:MaterialIcon Grid.Column="0" Margin="10,0,0,0"
                                              Kind="{Binding QuickConnectProtocol, Converter={x:Static conv:ProtocolConverters.Icon}}"
                                              Foreground="{Binding QuickConnectProtocol, Converter={x:Static conv:ProtocolConverters.Brush}}"/>
@@ -236,8 +240,13 @@
                                      Text="{Binding QuickConnectHost}"
                                      Watermark="{l:Tr ShellQuickConnectWatermark}"
                                      ToolTip.Tip="{l:Tr ShellQuickConnectTip}"/>
-                            <Border Grid.Column="2" Width="1" Height="18" Background="{DynamicResource Border1Brush}"/>
-                            <ComboBox x:Name="QuickConnectProtocolBox" Grid.Column="3" Classes="bare" MinWidth="84"
+                            <Button x:Name="QuickConnectHistoryButton" Grid.Column="2" Classes="icon small" Margin="0,0,4,0"
+                                    IsVisible="{Binding HasQuickConnectHistory}"
+                                    ToolTip.Tip="{l:Tr QuickConnectHistoryTip}">
+                                <mi:MaterialIcon Kind="History"/>
+                            </Button>
+                            <Border Grid.Column="3" Classes="spacious-only" Width="1" Height="18" Background="{DynamicResource Border1Brush}"/>
+                            <ComboBox x:Name="QuickConnectProtocolBox" Grid.Column="4" Classes="bare spacious-only" MinWidth="84"
                                       ItemsSource="{Binding QuickConnectProtocols}"
                                       SelectedItem="{Binding QuickConnectProtocol}"
                                       ToolTip.Tip="{l:Tr ShellProtocol}">
@@ -253,12 +262,15 @@
                     <Button Grid.Column="1" Classes="accent" Margin="8,0,0,0" Height="32"
                             Command="{Binding QuickConnectCommand}"
                             ToolTip.Tip="{l:Tr ConnectEnter}">
-                        <TextBlock Text="{l:Tr Connect}"/>
+                        <Panel>
+                            <TextBlock Classes="wide-only" Text="{l:Tr Connect}"/>
+                            <mi:MaterialIcon Classes="narrow-only" Kind="ArrowRight"/>
+                        </Panel>
                     </Button>
                 </Grid>
 
                 <!-- External tools -->
-                <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                <StackPanel Grid.Column="2" Classes="spacious-only" Orientation="Horizontal" VerticalAlignment="Center">
                     <Border Classes="header-divider" IsVisible="{Binding #ExternalTools.((vm:ExternalToolsToolbarViewModel)DataContext).HasButtons, FallbackValue=False}"/>
                     <views:ExternalToolsToolbar x:Name="ExternalTools"/>
                 </StackPanel>
@@ -271,13 +283,13 @@
                             ToolTip.Tip="{l:Tr ShellCommandPaletteTip}">
                         <StackPanel Orientation="Horizontal" Spacing="6">
                             <mi:MaterialIcon Kind="Magnify" Width="18" Height="18"/>
-                            <StackPanel Orientation="Horizontal" Spacing="3">
+                            <StackPanel Classes="roomy-only" Orientation="Horizontal" Spacing="3">
                                 <Border Classes="keycap"><TextBlock Text="Ctrl"/></Border>
                                 <Border Classes="keycap"><TextBlock Text="K"/></Border>
                             </StackPanel>
                         </StackPanel>
                     </Button>
-                    <Button x:Name="ThemeButton" Classes="icon header-icon" Command="{Binding ToggleThemeCommand}"
+                    <Button x:Name="ThemeButton" Classes="icon header-icon wide-only" Command="{Binding ToggleThemeCommand}"
                             ToolTip.Tip="{Binding ThemeToggleTip}">
                         <Panel>
                             <mi:MaterialIcon Kind="WeatherSunny" IsVisible="{Binding IsDarkTheme}"/>
@@ -298,22 +310,23 @@
                 BorderBrush="{DynamicResource Border0Brush}" BorderThickness="0,0,0,1"
                 Height="40" Padding="12,0"
                 IsVisible="{Binding IsMultiSshToolbarVisible}">
-            <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+            <Grid ColumnDefinitions="Auto,Auto,*,Auto,Auto" VerticalAlignment="Center">
                 <mi:MaterialIcon Kind="ConsoleNetworkOutline" Foreground="{DynamicResource TextSecondaryBrush}"/>
-                <TextBlock Classes="caption" Text="{l:Tr MultiSsh}" VerticalAlignment="Center"/>
+                <TextBlock Grid.Column="1" Margin="8,0,0,0" Classes="caption wide-only" Text="{l:Tr MultiSsh}" VerticalAlignment="Center"/>
                 <TextBox x:Name="MultiSshBox"
+                         Grid.Column="2"
+                         Margin="8,0"
                          Classes="mono"
-                         Width="420"
                          MinHeight="30"
                          Text="{Binding MultiSsh.CommandText}"
                          Watermark="{l:Tr TypeACommandEnterSendsItTo}"
                          ToolTip.Tip="{l:Tr EnterSendsTheLineUpDownBrowse}"/>
-                <ComboBox Width="140" MinHeight="30"
+                <ComboBox Grid.Column="3" Width="140" MinHeight="30"
                           ItemsSource="{Binding MultiSsh.ScopeChoices}"
                           SelectedItem="{Binding MultiSsh.SelectedScope}"/>
-                <TextBlock Classes="caption muted" Text="{Binding MultiSsh.TargetSummary, StringFormat='→ {0}'}"
+                <TextBlock Grid.Column="4" Margin="8,0,0,0" Classes="caption muted wide-only" Text="{Binding MultiSsh.TargetSummary, StringFormat='→ {0}'}"
                            VerticalAlignment="Center"/>
-            </StackPanel>
+            </Grid>
         </Border>
 
         <!-- STATUS BAR (24 px; Options > "show status bar" toggles Border.statusbar) -->
@@ -367,10 +380,10 @@
                         ToolTip.Tip="{l:Tr ShellToggleTheme}">
                     <StackPanel Orientation="Horizontal" Spacing="4">
                         <mi:MaterialIcon Kind="ThemeLightDark"/>
-                        <TextBlock x:Name="ThemeNameText" Text="{Binding ThemeDisplayName}" VerticalAlignment="Center"/>
+                        <TextBlock x:Name="ThemeNameText" Classes="wide-only" Text="{Binding ThemeDisplayName}" VerticalAlignment="Center"/>
                     </StackPanel>
                 </Button>
-                <TextBlock Grid.Column="5" Classes="muted" Text="{Binding VersionText}" VerticalAlignment="Center"
+                <TextBlock Grid.Column="5" Classes="muted wide-only" Text="{Binding VersionText}" VerticalAlignment="Center"
                            Margin="6,0,4,0"/>
             </Grid>
         </Border>

@@ -53,6 +53,8 @@ public sealed class MainWindowViewModel : ReactiveObject
     private string _quickConnectHost = string.Empty;
     private CoreProtocolType _quickConnectProtocol = CoreProtocolType.SSH2;
     private bool _isConnectionTreeVisible = true;
+    private bool _isNarrow;
+    private bool _isNarrowSidebarOpen;
     private bool _isLogPanelVisible = true;
     private bool _isFullScreen;
     private bool _isMultiSshToolbarVisible;
@@ -100,7 +102,45 @@ public sealed class MainWindowViewModel : ReactiveObject
     public bool IsConnectionTreeVisible
     {
         get => _isConnectionTreeVisible;
-        set => this.RaiseAndSetIfChanged(ref _isConnectionTreeVisible, value);
+        set
+        {
+            this.RaiseAndSetIfChanged(ref _isConnectionTreeVisible, value);
+            this.RaisePropertyChanged(nameof(IsSidebarShown));
+        }
+    }
+
+    /// <summary>
+    /// The window is too narrow for the connection tree beside the sessions (set by the view). The tree then
+    /// starts closed and opens only for a moment: opening a connection closes it again. The user's own choice
+    /// (<see cref="IsConnectionTreeVisible"/>) is kept for when the window is wide again.
+    /// </summary>
+    public bool IsNarrow
+    {
+        get => _isNarrow;
+        set
+        {
+            if (_isNarrow == value) return;
+            _isNarrow = value;
+            _isNarrowSidebarOpen = false;
+            this.RaisePropertyChanged();
+            this.RaisePropertyChanged(nameof(IsSidebarShown));
+        }
+    }
+
+    /// <summary>The connection tree is on screen.</summary>
+    public bool IsSidebarShown => IsNarrow ? _isNarrowSidebarOpen : IsConnectionTreeVisible;
+
+    /// <summary>Opens or closes the connection tree: for now in a narrow window, else for good.</summary>
+    public void ShowSidebar(bool show)
+    {
+        if (!IsNarrow)
+        {
+            IsConnectionTreeVisible = show;
+            return;
+        }
+        if (_isNarrowSidebarOpen == show) return;
+        _isNarrowSidebarOpen = show;
+        this.RaisePropertyChanged(nameof(IsSidebarShown));
     }
 
     /// <summary>View → Log Panel (the bottom Log / Terminal / Debug Console area).</summary>
@@ -194,6 +234,25 @@ public sealed class MainWindowViewModel : ReactiveObject
     /// <summary>Connections opened most recently (persisted in the settings).</summary>
     public RecentConnections Recent { get; } = new();
 
+    /// <summary>The addresses opened with quick connect.</summary>
+    public QuickConnectHistory QuickConnectHistory { get; } = new();
+
+    public bool HasQuickConnectHistory => QuickConnectHistory.Addresses.Count > 0;
+
+    /// <summary>The scheme quick connect reads as <paramref name="protocol"/> ("ssh", "rdp"…).</summary>
+    internal static bool TryGetQuickConnectScheme(CoreProtocolType protocol, out string scheme)
+    {
+        scheme = QuickConnectSchemes.FirstOrDefault(s => s.Value == protocol).Key ?? string.Empty;
+        return scheme.Length > 0;
+    }
+
+    /// <summary>Connects to an address of the history again.</summary>
+    public async Task QuickConnectToAsync(string address)
+    {
+        QuickConnectHost = address;
+        await OnQuickConnect();
+    }
+
     /// <summary>Cards of the empty session area: recent connections, then favourites (at most <see cref="MaxHomeCards"/>).</summary>
     public IReadOnlyList<ConnectionInfo> HomeCards
     {
@@ -282,6 +341,7 @@ public sealed class MainWindowViewModel : ReactiveObject
     public ReactiveCommand<Unit, Unit> SaveAsConnectionFileCommand { get; }
     public ReactiveCommand<Unit, Unit> ImportCommand { get; }
     public ReactiveCommand<Unit, Unit> ExportCommand { get; }
+    /// <summary>Ends the app, also when closing the window only hides it in the tray.</summary>
     public ReactiveCommand<Unit, Unit> ExitCommand { get; }
     public ReactiveCommand<Unit, Unit> OpenOptionsCommand { get; }
     public ReactiveCommand<Unit, Unit> QuickConnectCommand { get; }
@@ -347,14 +407,14 @@ public sealed class MainWindowViewModel : ReactiveObject
         SaveAsConnectionFileCommand = ReactiveCommand.CreateFromTask(async () => { await SaveAsAsync(); });
         ImportCommand = ReactiveCommand.CreateFromTask(OnImport);
         ExportCommand = ReactiveCommand.CreateFromTask(OnExport);
-        ExitCommand = ReactiveCommand.Create(() => GetMainWindow()?.Close());
+        ExitCommand = ReactiveCommand.Create(() => (GetMainWindow() as MainWindow)?.Exit());
         OpenOptionsCommand = ReactiveCommand.CreateFromTask(OnOpenOptions);
         QuickConnectCommand = ReactiveCommand.CreateFromTask(OnQuickConnect);
         OpenQuickConnectDialogCommand = ReactiveCommand.CreateFromTask(OnOpenQuickConnectDialog);
         AboutCommand = ReactiveCommand.CreateFromTask(OnAbout);
         PortScannerCommand = ReactiveCommand.CreateFromTask(OnPortScanner);
         OpenSftpCommand = ReactiveCommand.CreateFromTask(OnOpenSftp);
-        ToggleConnectionTreeCommand = ReactiveCommand.Create(() => { IsConnectionTreeVisible = !IsConnectionTreeVisible; });
+        ToggleConnectionTreeCommand = ReactiveCommand.Create(() => ShowSidebar(!IsSidebarShown));
         ToggleLogPanelCommand = ReactiveCommand.Create(() => { IsLogPanelVisible = !IsLogPanelVisible; });
         ResetLayoutCommand = ReactiveCommand.Create(OnResetLayout);
         ToggleFullScreenCommand = ReactiveCommand.Create(() => { IsFullScreen = !IsFullScreen; });
@@ -415,11 +475,17 @@ public sealed class MainWindowViewModel : ReactiveObject
         FocusQuickConnectCommand = ReactiveCommand.Create(() => QuickConnectFocusRequested?.Invoke(this, EventArgs.Empty));
         FindConnectionCommand = ReactiveCommand.Create(() =>
         {
-            IsConnectionTreeVisible = true;
+            ShowSidebar(true);
             FindConnectionRequested?.Invoke(this, EventArgs.Empty);
         });
         ConnectConnectionCommand = ReactiveCommand.CreateFromTask<ConnectionInfo>(connection => ConnectionTree.ConnectAsync(connection, null));
 
+        QuickConnectHistory.Load(_settings?.Current.QuickConnectHistory);
+        QuickConnectHistory.Changed += (_, _) =>
+        {
+            _settings?.Update(s => s.QuickConnectHistory = QuickConnectHistory.Serialize());
+            this.RaisePropertyChanged(nameof(HasQuickConnectHistory));
+        };
         Recent.Load(_settings?.Current.RecentConnections);
         Recent.Changed += (_, _) =>
         {
@@ -446,12 +512,23 @@ public sealed class MainWindowViewModel : ReactiveObject
         sessions.Sessions.CollectionChanged += (_, e) =>
         {
             ActiveConnectionCount = sessions.Sessions.Count;
+            if (IsNarrow && e.NewItems is not null)
+                ShowSidebar(false);
             foreach (SessionTabViewModel session in e.NewItems ?? Array.Empty<SessionTabViewModel>())
             {
                 if (session.Connection is { } connection)
                     Recent.Add(connection);
             }
         };
+
+        if (_settings is not null)
+        {
+            _settings.Changed += (_, e) =>
+            {
+                if (e.Changed(s => s.ShowFullPathInTitle))
+                    UpdateTitle();
+            };
+        }
 
         // Title and status bar follow the file name and unsaved-changes state.
         ConnectionTree.WhenAnyValue(t => t.IsDirty, t => t.CurrentFilePath, t => t.DatabaseName)
@@ -484,7 +561,8 @@ public sealed class MainWindowViewModel : ReactiveObject
     {
         var path = ConnectionTree.CurrentFilePath;
         var document = ConnectionTree.DatabaseName
-                       ?? (path is null ? Localizer.Get("Untitled") : System.IO.Path.GetFileName(path));
+                       ?? (path is null ? Localizer.Get("Untitled")
+                           : _settings?.Current.ShowFullPathInTitle == true ? path : System.IO.Path.GetFileName(path));
         var title = $"mRemoteNG — {document}{(ConnectionTree.IsDirty ? "*" : "")}";
         if (ActiveConnectionCount > 0)
             title += " " + Localizer.Format(ActiveConnectionCount == 1 ? "TitleOneActiveConnection" : "TitleActiveConnectionsFormat",
@@ -968,6 +1046,7 @@ public sealed class MainWindowViewModel : ReactiveObject
             await _sessions.OpenConnectionAsync(info, factory);
 
             _log.Log($"Quick connect: {protocol} {host}:{port}");
+            QuickConnectHistory.Add(QuickConnectHistory.Format(hostInput, protocol, username));
             QuickConnectHost = string.Empty;
         }
         catch (Exception ex)
@@ -1085,7 +1164,7 @@ public sealed class MainWindowViewModel : ReactiveObject
     {
         try
         {
-            await _sessions.OpenConnectionAsync(connection, AppServices.GetRequired<IProtocolFactory>());
+            await _sessions.OpenOrShowConnectionAsync(connection, AppServices.GetRequired<IProtocolFactory>());
         }
         catch (Exception ex)
         {

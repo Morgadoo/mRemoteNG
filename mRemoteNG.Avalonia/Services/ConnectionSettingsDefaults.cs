@@ -1,4 +1,5 @@
 using mRemoteNG.Core.Settings;
+using mRemoteNG.Platform.Security;
 using mRemoteNG.Protocols.Abstractions;
 
 namespace mRemoteNG.Avalonia.Services;
@@ -31,8 +32,11 @@ public static class ConnectionSettingsDefaults
     /// <summary>
     /// Returns parameters with the global defaults filled in where the connection left them empty:
     /// port (when 0), username, SSH private key, plus the connect timeout and SSH keep-alive as extras.
+    /// SSH and RDP connections also get the default password, RDP the default domain (legacy EmptyCredentials).
     /// </summary>
-    public static ConnectionParameters WithDefaults(this AppSettings settings, ConnectionParameters parameters)
+    /// <param name="crypto">Decrypts the default password; without it none is filled in.</param>
+    public static ConnectionParameters WithDefaults(this AppSettings settings, ConnectionParameters parameters,
+        ICryptoProvider? crypto = null)
     {
         ArgumentNullException.ThrowIfNull(parameters);
 
@@ -45,16 +49,48 @@ public static class ConnectionSettingsDefaults
             extras.TryAdd(SshKeepAliveSecondsKey, keepAlive.ToString(System.Globalization.CultureInfo.InvariantCulture));
         }
 
+        // One-off "connect without credentials" must stay without them.
+        var fill = !parameters.Extras.ContainsKey(ConnectionParametersFactory.Keys.NoCredentials);
+        var useLogon = settings.EmptyCredentials == EmptyCredentialSource.CurrentUser;
+        var isRdp = parameters.Protocol == ProtocolType.Rdp;
+        var username = parameters.Username;
+        var password = parameters.Password;
+        var domain = parameters.Domain;
+        if (fill)
+        {
+            // The default password belongs to the default user: another user's connection asks for its own.
+            var usesDefaultUser = string.IsNullOrEmpty(username)
+                                  || string.Equals(username, settings.DefaultUsername, StringComparison.Ordinal);
+            if (string.IsNullOrEmpty(username))
+            {
+                if (useLogon)
+                    username = Environment.UserName;
+                else if (settings.DefaultUsername.Length > 0)
+                    username = settings.DefaultUsername;
+            }
+            if (isRdp && string.IsNullOrEmpty(domain))
+            {
+                if (useLogon && OperatingSystem.IsWindows())
+                    domain = Environment.UserDomainName;
+                else if (!useLogon && settings.DefaultDomain.Length > 0)
+                    domain = settings.DefaultDomain;
+            }
+            if (!useLogon && usesDefaultUser && (isSsh || isRdp) && string.IsNullOrEmpty(password)
+                && crypto is not null && settings.DefaultPasswordProtected.Length > 0
+                && StorageRuntime.UnprotectPassword(crypto, settings.DefaultPasswordProtected) is { Length: > 0 } defaultPassword)
+            {
+                password = defaultPassword;
+            }
+        }
+
         return new ConnectionParameters
         {
             Hostname = parameters.Hostname,
             Port = parameters.Port > 0 ? parameters.Port : settings.GetDefaultPort(parameters.Protocol) ?? parameters.Port,
             Protocol = parameters.Protocol,
-            Username = string.IsNullOrEmpty(parameters.Username) && settings.DefaultUsername.Length > 0
-                ? settings.DefaultUsername
-                : parameters.Username,
-            Password = parameters.Password,
-            Domain = parameters.Domain,
+            Username = username,
+            Password = password,
+            Domain = domain,
             PrivateKeyPath = isSsh && string.IsNullOrEmpty(parameters.PrivateKeyPath) && settings.SshPrivateKeyPath.Length > 0
                 ? settings.SshPrivateKeyPath
                 : parameters.PrivateKeyPath,

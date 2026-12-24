@@ -83,6 +83,9 @@ public static class ConnectionParametersFactory
         public const string OpeningCommand = "shell.openingCommand";
         /// <summary>VNC scaling: "none", "fit" (keep aspect ratio) or "stretch".</summary>
         public const string VncScaling = "vnc.scaling";
+        /// <summary>"Connect without credentials": the global default credentials are not filled in either.</summary>
+        public const string NoCredentials = "noCredentials";
+
         public const string VncViewOnly = "vnc.viewOnly";
         /// <summary>Preferred VNC encoding: raw, rre, corre, hextile, zlib, tight or zrle.</summary>
         public const string VncEncoding = "vnc.encoding";

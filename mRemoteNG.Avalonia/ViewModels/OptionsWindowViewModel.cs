@@ -49,6 +49,7 @@ public sealed class GeneralSettingsViewModel(AppSettings working) : SettingsPage
     [
         new(ConfirmCloseEnum.Never, Localizer.Get("Never")),
         new(ConfirmCloseEnum.Exit, Localizer.Get("ConfirmCloseOnExit")),
+        new(ConfirmCloseEnum.Multiple, Localizer.Get("ConfirmCloseOnExitAndSeveral")),
         new(ConfirmCloseEnum.All, Localizer.Get("ConfirmCloseOnExitAndClose")),
     ];
 
@@ -101,8 +102,23 @@ public sealed class GeneralSettingsViewModel(AppSettings working) : SettingsPage
             Set(Working.ShowTrayIcon, value, v => Working.ShowTrayIcon = v);
             // Minimising to a tray icon that does not exist would strand the window.
             if (!value)
+            {
                 MinimizeToTray = false;
+                CloseToTray = false;
+            }
         }
+    }
+
+    public bool CloseToTray
+    {
+        get => Working.CloseToTray;
+        set => Set(Working.CloseToTray, value, v => Working.CloseToTray = v);
+    }
+
+    public bool StartFullScreen
+    {
+        get => Working.StartFullScreen;
+        set => Set(Working.StartFullScreen, value, v => Working.StartFullScreen = v);
     }
 
     public bool MinimizeToTray
@@ -254,6 +270,12 @@ public sealed class AppearanceSettingsViewModel : SettingsPageViewModel
         set => Set(Working.ShowToolbar, value, v => Working.ShowToolbar = v);
     }
 
+    public bool ShowFullPathInTitle
+    {
+        get => Working.ShowFullPathInTitle;
+        set => Set(Working.ShowFullPathInTitle, value, v => Working.ShowFullPathInTitle = v);
+    }
+
     public bool ShowStatusBar
     {
         get => Working.ShowStatusBar;
@@ -278,8 +300,80 @@ public sealed class AppearanceSettingsViewModel : SettingsPageViewModel
     public string LanguageRestartNote => Localizer.Format("LanguageRestartRequired", "mRemoteNG");
 }
 
-public sealed class ConnectionSettingsViewModel(AppSettings working) : SettingsPageViewModel(working)
+public sealed class ConnectionSettingsViewModel : SettingsPageViewModel
 {
+    private readonly ICryptoProvider? _crypto;
+    private string _defaultPassword;
+
+    public ConnectionSettingsViewModel(AppSettings working, ICryptoProvider? crypto = null) : base(working)
+    {
+        _crypto = crypto;
+        _defaultPassword = StorageRuntime.UnprotectPassword(crypto, working.DefaultPasswordProtected);
+    }
+
+    public IReadOnlyList<Choice<EmptyCredentialSource>> EmptyCredentialsChoices { get; } =
+    [
+        new(EmptyCredentialSource.Configured, Localizer.Get("EmptyCredentialsConfigured")),
+        new(EmptyCredentialSource.CurrentUser, Localizer.Get("EmptyCredentialsCurrentUser")),
+    ];
+
+    public Choice<EmptyCredentialSource> SelectedEmptyCredentials
+    {
+        get => EmptyCredentialsChoices.FirstOrDefault(c => c.Value == Working.EmptyCredentials) ?? EmptyCredentialsChoices[0];
+        set
+        {
+            if (value is null) return;
+            Set(Working.EmptyCredentials, value.Value, v => Working.EmptyCredentials = v);
+            this.RaisePropertyChanged(nameof(UsesConfiguredCredentials));
+        }
+    }
+
+    public bool UsesConfiguredCredentials => Working.EmptyCredentials == EmptyCredentialSource.Configured;
+
+    public string DefaultDomain
+    {
+        get => Working.DefaultDomain;
+        set => Set(Working.DefaultDomain, value?.Trim() ?? string.Empty, v => Working.DefaultDomain = v);
+    }
+
+    /// <summary>Plain text here; stored encrypted with the platform crypto provider.</summary>
+    public string DefaultPassword
+    {
+        get => _defaultPassword;
+        set
+        {
+            value ??= string.Empty;
+            if (value == _defaultPassword) return;
+            _defaultPassword = value;
+            Working.DefaultPasswordProtected = value.Length == 0 || _crypto is null ? string.Empty : _crypto.Protect(value);
+            this.RaisePropertyChanged();
+        }
+    }
+
+    public bool SingleClickOpensConnection
+    {
+        get => Working.SingleClickOpensConnection;
+        set => Set(Working.SingleClickOpensConnection, value, v => Working.SingleClickOpensConnection = v);
+    }
+
+    public bool SingleClickShowsSession
+    {
+        get => Working.SingleClickShowsSession;
+        set => Set(Working.SingleClickShowsSession, value, v => Working.SingleClickShowsSession = v);
+    }
+
+    public bool TrackActiveConnection
+    {
+        get => Working.TrackActiveConnection;
+        set => Set(Working.TrackActiveConnection, value, v => Working.TrackActiveConnection = v);
+    }
+
+    public bool SetHostnameLikeDisplayName
+    {
+        get => Working.SetHostnameLikeDisplayName;
+        set => Set(Working.SetHostnameLikeDisplayName, value, v => Working.SetHostnameLikeDisplayName = v);
+    }
+
     public IReadOnlyList<string> Protocols => AppSettings.DefaultProtocolChoices;
 
     public decimal MinPort => AppSettings.MinPort;
@@ -805,7 +899,7 @@ public sealed class OptionsWindowViewModel : ReactiveObject
         General = new GeneralSettingsViewModel(_working);
         Appearance = new AppearanceSettingsViewModel(_working);
         Terminal = new TerminalSettingsViewModel(_working);
-        Connections = new ConnectionSettingsViewModel(_working);
+        Connections = new ConnectionSettingsViewModel(_working, _crypto);
         Credentials = new CredentialsSettingsViewModel(_working, _credentialCount);
         Notifications = new NotificationsSettingsViewModel(_working);
         ExternalProviders = new ExternalProvidersSettingsViewModel(_working, _externalProviders);

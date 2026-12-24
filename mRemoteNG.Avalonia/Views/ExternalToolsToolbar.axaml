@@ -36,7 +36,7 @@
                                              IsVisible="{Binding Icon, Converter={x:Static ObjectConverters.IsNull}}"/>
                             <TextBlock Text="{Binding DisplayName}" VerticalAlignment="Center"
                                        MaxWidth="140" TextTrimming="CharacterEllipsis"
-                                       IsVisible="{Binding #Root.((vm:ExternalToolsToolbarViewModel)DataContext).ShowText, FallbackValue=True}"/>
+                                       IsVisible="{Binding #Root.((vm:ExternalToolsToolbarViewModel)DataContext).AreNamesShown, FallbackValue=True}"/>
                         </StackPanel>
                     </Button>
                 </DataTemplate>

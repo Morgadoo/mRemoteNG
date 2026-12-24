@@ -7,6 +7,7 @@ using mRemoteNG.Avalonia.ViewModels.Docking;
 using mRemoteNG.Avalonia.Views.Dialogs;
 using mRemoteNG.Core.Localization;
 using mRemoteNG.Protocols.Abstractions;
+using mRemoteNG.Protocols.External;
 
 namespace mRemoteNG.Avalonia.Views.Sessions;
 
@@ -33,6 +34,7 @@ public static class SessionTabMenu
     public static string StartChat => Localizer.Get("StartChat") + "...";
     public static string CopyHostname => Localizer.Get("CopyHostname");
     public static string MultiSshTarget => Localizer.Get("IncludeInMultiSsh");
+    public static string ExternalTools => Localizer.Get("ExternalTools");
     public static string MoveToPanel => Localizer.Get("MoveToPanel");
     public static string SplitRight => Localizer.Get("SplitRight", "Split Right");
     public static string SplitLeft => Localizer.Get("SplitLeft", "Split Left");
@@ -84,6 +86,7 @@ public static class SessionTabMenu
             Item(CopyHostname, !string.IsNullOrEmpty(session.DisplayHostname), () => CopyHostnameAsync(session, owner)),
             Check(MultiSshTarget, session.IsTerminal, session.IsTerminal && session.IsMultiSshTarget,
                 () => session.IsMultiSshTarget = !session.IsMultiSshTarget),
+            ExternalToolsItem(session),
             MoveMenu(session, dock, owner),
             SplitMenu(session, dock),
             new Separator(),
@@ -196,6 +199,18 @@ public static class SessionTabMenu
         var item = new MenuItem { Header = header, IsEnabled = enabled };
         foreach (var child in children)
             item.Items.Add(child);
+        return item;
+    }
+
+    /// <summary>External Tools ▸ tool, run for the session's connection (legacy tab menu).</summary>
+    private static MenuItem ExternalToolsItem(SessionTabViewModel session)
+    {
+        var item = new MenuItem { Header = ExternalTools, IsEnabled = session.Connection is not null };
+        if (session.Connection is not null
+            && AppServices.Provider.GetService(typeof(ExternalToolsService)) is ExternalToolsService service)
+        {
+            ExternalToolsMenu.Populate(item, service, () => session.Connection);
+        }
         return item;
     }
 

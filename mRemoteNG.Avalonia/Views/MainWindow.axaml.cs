@@ -42,6 +42,7 @@ public partial class MainWindow : Window
     private WindowState _stateBeforeFullScreen = WindowState.Normal;
     private bool _closeConfirmed;
     private bool _closePromptOpen;
+    private bool _exitRequested;
     private bool _startupFileOpened;
     private bool _layoutRestored;
     private PixelPoint? _normalPosition;
@@ -50,6 +51,7 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        AdaptToSize();
         DataContextChanged += OnDataContextChanged;
 
         // Every shortcut shown in the menus works (guarded by ShortcutPolicy), plus Ctrl+Shift+P for the palette.
@@ -59,6 +61,13 @@ public partial class MainWindow : Window
 
         // Enter key on quick connect textbox triggers connect
         QuickConnectHostBox.KeyDown += OnQuickConnectKeyDown;
+        QuickConnectHistoryButton.Click += (_, _) => ShowQuickConnectHistory();
+        ConnectionTreePane.SearchTyped += (_, text) =>
+        {
+            SearchBox.Focus();
+            SearchBox.Text = text;
+            SearchBox.CaretIndex = text.Length;
+        };
         // Tunnel: the text box would otherwise handle Down/Enter before the tree sees them.
         SearchBox.AddHandler(KeyDownEvent, OnSearchKeyDown, RoutingStrategies.Tunnel);
         AddHandler(KeyDownEvent, OnWindowKeyDown, RoutingStrategies.Tunnel);
@@ -95,6 +104,14 @@ public partial class MainWindow : Window
         if (_closeConfirmed || DataContext is not MainWindowViewModel vm)
             return;
 
+        // The window's close button may only hide it; Exit and the end of the desktop session still end the app.
+        if (!_exitRequested && e.CloseReason == WindowCloseReason.WindowClosing && HideInsteadOfClose?.Invoke() == true)
+        {
+            e.Cancel = true;
+            Hide();
+            return;
+        }
+
         // Closing can't be awaited: cancel, ask (unsaved changes, then open sessions), and close
         // again once everything is confirmed.
         e.Cancel = true;
@@ -114,7 +131,21 @@ public partial class MainWindow : Window
         finally
         {
             _closePromptOpen = false;
+            _exitRequested = false;
         }
+    }
+
+    /// <summary>True when closing the window should hide it in the tray instead (set by the settings runtime).</summary>
+    public Func<bool>? HideInsteadOfClose { get; set; }
+
+    /// <summary>Ends the app through the normal close path (confirmations, save on exit), never only hiding the window.</summary>
+    public void Exit()
+    {
+        // A confirmation needs a visible owner.
+        if (!IsVisible)
+            TrayIconService.ShowMainWindow();
+        _exitRequested = true;
+        Close();
     }
 
     private void OnDataContextChanged(object? sender, EventArgs e)
@@ -155,7 +186,7 @@ public partial class MainWindow : Window
         }
         _boundViewModel = vm;
 
-        _vmSubscriptions.Add(vm.WhenAnyValue(x => x.IsConnectionTreeVisible).Subscribe(SetTreeVisible));
+        _vmSubscriptions.Add(vm.WhenAnyValue(x => x.IsSidebarShown).Subscribe(SetTreeVisible));
         _vmSubscriptions.Add(vm.WhenAnyValue(x => x.IsLogPanelVisible).Subscribe(SetBottomPanelVisible));
         _vmSubscriptions.Add(vm.WhenAnyValue(x => x.IsBottomPanelExpanded).Subscribe(SetBottomPanelExpanded));
         _vmSubscriptions.Add(vm.WhenAnyValue(x => x.IsFullScreen).Subscribe(SetFullScreen));
@@ -253,13 +284,48 @@ public partial class MainWindow : Window
         if (change.Property == WindowStateProperty && DataContext is MainWindowViewModel vm)
             vm.IsFullScreen = WindowState == WindowState.FullScreen;
         if (change.Property == ClientSizeProperty)
+        {
             RememberNormalBounds();
+            AdaptToSize();
+        }
+        if (change.Property == DataContextProperty)
+            AdaptToSize();
+    }
+
+    /// <summary>Below this width the header drops names and key hints.</summary>
+    internal const double CompactWidth = 1100;
+
+    /// <summary>Below this width the connection tree no longer fits beside a session.</summary>
+    internal const double NarrowWidth = 760;
+
+    internal const double TinyWidth = 600;
+
+    /// <summary>
+    /// Fits the shell to the window: width classes for the styles, the sidebar on demand in a narrow window, and
+    /// side panels that never take most of it. The saved panel sizes are not touched.
+    /// </summary>
+    private void AdaptToSize()
+    {
+        // The base constructor sets the size before the content exists.
+        if (MainGrid is null || ClientSize.Width <= 0 || ClientSize.Height <= 0)
+            return;
+        var compact = ClientSize.Width < CompactWidth;
+        var narrow = ClientSize.Width < NarrowWidth;
+        Classes.Set("compact", compact);
+        Classes.Set("narrow", narrow);
+        Classes.Set("tiny", ClientSize.Width < TinyWidth);
+        MainGrid.ColumnDefinitions[0].MaxWidth = Math.Max(200, ClientSize.Width * 0.6);
+        MainGrid.RowDefinitions[2].MaxHeight = Math.Max(80, ClientSize.Height * (ClientSize.Height < 600 ? 0.3 : 0.6));
+        if (ExternalTools.DataContext is ExternalToolsToolbarViewModel tools)
+            tools.Room = narrow ? ExternalToolsRoom.MenuOnly : compact ? ExternalToolsRoom.IconsOnly : ExternalToolsRoom.Full;
+        if (DataContext is MainWindowViewModel vm)
+            vm.IsNarrow = narrow;
     }
 
     private void OnLayoutResetRequested(object? sender, EventArgs e)
     {
         _treeWidth = DefaultTreeWidth;
-        SetTreeVisible(true);
+        SetTreeVisible((DataContext as MainWindowViewModel)?.IsSidebarShown ?? true);
         BottomSplitter.IsVisible = false; // do not remember the current height
         _bottomHeight = DefaultBottomHeight;
         if (DataContext is MainWindowViewModel vm)
@@ -553,7 +619,7 @@ public partial class MainWindow : Window
         _bottomHeight = new GridLength(state.BottomHeight);
         vm.IsConnectionTreeVisible = state.TreeVisible;
         vm.IsLogPanelVisible = state.LogVisible;
-        SetTreeVisible(state.TreeVisible);
+        SetTreeVisible(vm.IsSidebarShown);
         SetBottomPanelVisible(state.LogVisible);
         vm.IsMultiSshToolbarVisible = state.MultiSshToolbarVisible;
         vm.Sessions.ApplyLayout(state);
@@ -625,10 +691,46 @@ public partial class MainWindow : Window
         }
     }
 
+    /// <summary>The addresses used before, below the address bar; choosing one connects to it.</summary>
+    private void ShowQuickConnectHistory()
+    {
+        if (DataContext is not MainWindowViewModel vm) return;
+        var menu = new MenuFlyout { Placement = PlacementMode.BottomEdgeAlignedLeft };
+        foreach (var address in vm.QuickConnectHistory.Addresses)
+        {
+            var (_, protocol, _) = MainWindowViewModel.ParseQuickConnectInput(address, vm.QuickConnectProtocol);
+            var item = new MenuItem
+            {
+                // A text block: "_" in a host name is not an access key.
+                Header = new TextBlock { Text = address },
+                Icon = new Material.Icons.Avalonia.MaterialIcon
+                {
+                    [!Material.Icons.Avalonia.MaterialIcon.KindProperty] = new global::Avalonia.Data.Binding
+                    {
+                        Source = protocol,
+                        Converter = Converters.ProtocolConverters.Icon,
+                    },
+                },
+            };
+            item.Click += async (_, _) => await vm.QuickConnectToAsync(address);
+            menu.Items.Add(item);
+        }
+        menu.Items.Add(new Separator());
+        var clear = new MenuItem { Header = Localizer.Get("ClearQuickConnectHistory") };
+        clear.Click += (_, _) => vm.QuickConnectHistory.Clear();
+        menu.Items.Add(clear);
+        menu.ShowAt(QuickConnectBar);
+    }
+
     private void OnQuickConnectKeyDown(object? sender, KeyEventArgs e)
     {
         if (DataContext is not MainWindowViewModel vm) return;
-        if (e.Key == Key.Enter)
+        if (e.Key == Key.Down && e.KeyModifiers == KeyModifiers.None && vm.HasQuickConnectHistory)
+        {
+            ShowQuickConnectHistory();
+            e.Handled = true;
+        }
+        else if (e.Key == Key.Enter)
         {
             vm.QuickConnectCommand.Execute().Subscribe(_ => { }, _ => { });
             e.Handled = true;
