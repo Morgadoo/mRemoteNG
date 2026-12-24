@@ -17,6 +17,15 @@ public sealed record ImportRequest(ImportSourceType Type, string Source, bool In
     /// Active Directory import. Pass it to <c>ConnectionImportService.Import</c> as the password.
     /// </summary>
     public string? Password { get; init; }
+
+    /// <summary>Further files to import; the kind of each is told from its content, else it is <see cref="Type"/>.</summary>
+    public IReadOnlyList<string> MoreFiles { get; init; } = [];
+
+    /// <summary>One request per file.</summary>
+    public IEnumerable<ImportRequest> PerFile() =>
+        MoreFiles
+            .Select(file => new ImportRequest(ImportSourceDetector.Detect(file) ?? Type, file, IntoSelectedFolder))
+            .Prepend(this with { MoreFiles = [] });
 }
 
 /// <summary>An import source shown as a selectable card in the <see cref="ImportDialog"/>.</summary>
@@ -32,6 +41,7 @@ public sealed record ImportSourceCard(ImportSourceDescriptor Descriptor, Materia
         ImportSourceType.RemoteDesktopConnectionFile => MaterialIconKind.RemoteDesktop,
         ImportSourceType.RemoteDesktopManager => MaterialIconKind.FileTableOutline,
         ImportSourceType.SecureCrt => MaterialIconKind.ShieldLockOutline,
+        ImportSourceType.PuttyConnectionManager => MaterialIconKind.FolderNetworkOutline,
         ImportSourceType.ActiveDirectory => MaterialIconKind.Domain,
         _ => MaterialIconKind.FileImportOutline,
     });
@@ -43,6 +53,8 @@ public sealed record ImportSourceCard(ImportSourceDescriptor Descriptor, Materia
 /// </summary>
 public partial class ImportDialog : Window
 {
+    private const string FileSeparator = "; ";
+
     private readonly bool _hasSelectedFolder;
     private ActiveDirectoryImportRequest? _directoryRequest;
 
@@ -133,7 +145,7 @@ public partial class ImportDialog : Window
         var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
         {
             Title = Localizer.Format("ImportFromFormat", source.DisplayName),
-            AllowMultiple = false,
+            AllowMultiple = true,
             FileTypeFilter =
             [
                 new FilePickerFileType(source.DisplayName) { Patterns = source.FilePatterns.ToList() },
@@ -141,8 +153,20 @@ public partial class ImportDialog : Window
             ],
         });
         if (files.Count > 0)
-            FilePathBox.Text = files[0].Path.LocalPath;
+            SetFiles(files.Select(f => f.Path.LocalPath).ToList());
     }
+
+    /// <summary>Fills in the files and selects the card of the first one's type, when it can be told.</summary>
+    public void SetFiles(IReadOnlyList<string> files)
+    {
+        if (ImportSourceDetector.Detect(files[0]) is { } type)
+            SourceTypeBox.SelectedIndex = ImportSourceDescriptor.All.ToList().FindIndex(d => d.Type == type);
+        FilePathBox.Text = string.Join(FileSeparator, files);
+    }
+
+    /// <summary>The files named in the path box; a path that itself contains the separator stays whole.</summary>
+    private static string[] SplitFiles(string text) =>
+        File.Exists(text) ? [text] : text.Split(FileSeparator.Trim(), StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 
     /// <summary>Opens the Active Directory browser; returns false when it was cancelled.</summary>
     private async Task<bool> BrowseDirectoryAsync()
@@ -179,12 +203,10 @@ public partial class ImportDialog : Window
             (_, true) => Localizer.Get("SelectAFileToImport") + ".",
             _ => null,
         };
-        if (error is null && path.Length > 0)
-        {
-            var exists = source.SourceIsFolder ? Directory.Exists(path) : File.Exists(path);
-            if (!exists)
-                error = Localizer.Format("PathDoesNotExistFormat", path);
-        }
+        string[] sources = source.SourceIsFolder || path.Length == 0 ? [path] : SplitFiles(path);
+        if (error is null && path.Length > 0
+            && sources.FirstOrDefault(p => !(source.SourceIsFolder ? Directory.Exists(p) : File.Exists(p))) is { } missing)
+            error = Localizer.Format("PathDoesNotExistFormat", missing);
 
         if (error is not null)
         {
@@ -193,6 +215,9 @@ public partial class ImportDialog : Window
             return;
         }
 
-        Close(new ImportRequest(source.Type, path, _hasSelectedFolder && TargetFolderBox.SelectedIndex == 1));
+        Close(new ImportRequest(source.Type, sources[0], _hasSelectedFolder && TargetFolderBox.SelectedIndex == 1)
+        {
+            MoreFiles = sources[1..],
+        });
     }
 }

@@ -10,6 +10,7 @@ namespace mRemoteNG.Core.Config.Import
         RemoteDesktopConnectionFile,
         RemoteDesktopManager,
         SecureCrt,
+        PuttyConnectionManager,
         ActiveDirectory
     }
 
@@ -34,6 +35,7 @@ namespace mRemoteNG.Core.Config.Import
             new(ImportSourceType.RemoteDesktopConnectionFile, "Remote Desktop connection file (.rdp)", ["*.rdp"]),
             new(ImportSourceType.RemoteDesktopManager, "Remote Desktop Manager CSV export (.csv)", ["*.csv"]),
             new(ImportSourceType.SecureCrt, "SecureCRT XML export (.xml)", ["*.xml"]),
+            new(ImportSourceType.PuttyConnectionManager, "PuTTY Connection Manager (.dat)", ["*.dat"]),
             new(ImportSourceType.ActiveDirectory, "Active Directory (LDAP)", [], SourceIsDirectory: true),
         ];
 

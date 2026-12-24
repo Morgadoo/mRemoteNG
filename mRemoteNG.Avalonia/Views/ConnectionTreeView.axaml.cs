@@ -113,6 +113,12 @@ public partial class ConnectionTreeView : UserControl
         var command = ImportCommand ?? (_topLevel?.DataContext as MainWindowViewModel)?.ImportCommand;
         EmptyImportButton.Command = command;
         EmptyImportButton.IsVisible = command is not null;
+
+        // Both dialogs offer the selected folder first, so in the tree's menu they work on what was clicked.
+        ImportMenuItem.Command = command;
+        ImportMenuItem.IsVisible = command is not null;
+        ExportMenuItem.Command = (_topLevel?.DataContext as MainWindowViewModel)?.ExportCommand;
+        ExportMenuItem.IsVisible = ExportMenuItem.Command is not null;
     }
 
     // ── Hooks for the sidebar header and search box (in MainWindow) ─────

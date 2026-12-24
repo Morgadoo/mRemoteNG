@@ -824,6 +824,13 @@ public sealed class MainWindowViewModel : ReactiveObject
             return;
         }
 
+        foreach (var file in request.PerFile())
+            await ImportOneAsync(window, file, targetNode, targetContainer);
+    }
+
+    private async Task ImportOneAsync(Window window, ImportRequest request, ConnectionNodeViewModel targetNode,
+        global::mRemoteNG.Core.Container.ContainerInfo targetContainer)
+    {
         var result = await RunImportAsync(window, request, targetContainer);
         if (result is null) return;
 

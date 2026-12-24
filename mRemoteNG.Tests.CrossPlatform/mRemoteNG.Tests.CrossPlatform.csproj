@@ -44,6 +44,7 @@
     <None Include="..\mRemoteNGTests\Resources\confCons_*.xml" Link="Resources\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\mRemoteNGTests\Resources\test_rdcman_*.rdg" Link="Resources\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\mRemoteNGTests\Resources\test_remotedesktopconnection.rdp" Link="Resources\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\mRemoteNGTests\Resources\test_puttyConnectionManager_database.dat" Link="Resources\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\mRemoteNGTests\Resources\test_securecrt.xml" Link="Resources\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 

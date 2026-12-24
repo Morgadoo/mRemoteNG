@@ -210,4 +210,34 @@ public class VncToolsTests
         dialog.FindControl<global::Avalonia.Controls.Button>("BrowseButton")!.Content.Should().Be("Browse directory...");
         dialog.Close();
     }
+
+    [AvaloniaFact]
+    public async Task ImportDialog_TellsTheTypeOfThePickedFiles()
+    {
+        var folder = Directory.CreateTempSubdirectory("mrng-import").FullName;
+        var rdp = Path.Combine(folder, "a.rdp");
+        var csv = Path.Combine(folder, "b.csv");
+        await File.WriteAllTextAsync(rdp, "full address:s:a.example.com");
+        await File.WriteAllTextAsync(csv, "Name;Id;Parent;NodeType\n");
+        var dialog = new ImportDialog(null);
+        try
+        {
+            var result = dialog.ShowDialog<ImportRequest?>(TestHost.MainWindow);
+            dialog.SetFiles([rdp, csv]);
+            Dispatcher.UIThread.RunJobs();
+            dialog.FindControl<global::Avalonia.Controls.Button>("ImportButton")!.RaiseEvent(
+                new global::Avalonia.Interactivity.RoutedEventArgs(global::Avalonia.Controls.Button.ClickEvent));
+            Dispatcher.UIThread.RunJobs();
+
+            var request = (await result)!;
+            request.PerFile().Select(r => (r.Type, r.Source)).Should().Equal(
+                (ImportSourceType.RemoteDesktopConnectionFile, rdp),
+                (ImportSourceType.MRemoteNGCsv, csv));
+        }
+        finally
+        {
+            dialog.Close();
+            Directory.Delete(folder, recursive: true);
+        }
+    }
 }

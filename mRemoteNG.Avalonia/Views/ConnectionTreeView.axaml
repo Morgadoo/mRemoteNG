@@ -188,6 +188,13 @@
                         <Separator/>
                         <MenuItem Header="{l:Tr DefaultConnectionProperties, Suffix='...'}" Command="{Binding EditDefaultConnectionCommand}"/>
                     </MenuItem>
+                    <MenuItem x:Name="ImportMenuItem" Header="{l:Tr ImportConnections, Suffix='...'}">
+                        <MenuItem.Icon><mi:MaterialIcon Kind="DatabaseImportOutline"/></MenuItem.Icon>
+                    </MenuItem>
+                    <MenuItem x:Name="ExportMenuItem" Header="{l:Tr ExportConnections, Suffix='...'}">
+                        <MenuItem.Icon><mi:MaterialIcon Kind="DatabaseExportOutline"/></MenuItem.Icon>
+                    </MenuItem>
+                    <Separator/>
                     <MenuItem Header="{l:Tr RefreshPuTTYSessions}" Command="{Binding RefreshPuttySessionsCommand}"/>
                     <MenuItem Header="{l:Tr ConnectionFileProperties, Suffix='...'}" Command="{Binding FilePropertiesCommand}"/>
                 </ContextMenu>
