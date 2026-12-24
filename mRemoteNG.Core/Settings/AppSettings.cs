@@ -70,6 +70,10 @@ public sealed class AppSettings
     public const int MaxAutoSaveMinutes = 1440;
     public const int MinSqlUpdateCheckSeconds = 1;
     public const int MaxSqlUpdateCheckSeconds = 3600;
+    public const double MinTerminalFontSize = 6;
+    public const double MaxTerminalFontSize = 48;
+    public const int DefaultTerminalScrollback = 10_000;
+    public const int MaxTerminalScrollback = 1_000_000;
 
     /// <summary>Protocol names offered as the default protocol (same strings as the quick-connect box).</summary>
     public static IReadOnlyList<string> DefaultProtocolChoices { get; } = ["SSH", "RDP", "VNC", "Telnet", "HTTP", "HTTPS"];
@@ -100,10 +104,16 @@ public sealed class AppSettings
     /// <summary>Start with the main window minimised (hidden in the tray when minimise-to-tray is on).</summary>
     [PersistedSetting("Startup")] public bool StartMinimized { get; set; }
 
+    /// <summary>Start with the main window in full screen (legacy StartFullScreen).</summary>
+    [PersistedSetting("Startup")] public bool StartFullScreen { get; set; }
+
     [PersistedSetting("Tray")] public bool ShowTrayIcon { get; set; } = true;
 
     /// <summary>Hide the main window when it is minimised; restore it from the tray icon.</summary>
     [PersistedSetting("Tray")] public bool MinimizeToTray { get; set; }
+
+    /// <summary>Closing the main window hides it; Exit (menu or tray icon) still ends the app (legacy CloseToTray).</summary>
+    [PersistedSetting("Tray")] public bool CloseToTray { get; set; }
 
     // ── Appearance ───────────────────────────────────────────────────────
 
@@ -134,12 +144,70 @@ public sealed class AppSettings
     /// </summary>
     [PersistedSetting("Appearance")] public string Language { get; set; } = string.Empty;
 
+    /// <summary>Show the open file's full path, not only its name, in the window title.</summary>
+    [PersistedSetting("Appearance")] public bool ShowFullPathInTitle { get; set; }
+
+    // ── Terminal ─────────────────────────────────────────────────────────
+
+    /// <summary>Terminal font family; empty uses the platform's usual monospace font.</summary>
+    [PersistedSetting("Terminal")] public string TerminalFontFamily { get; set; } = string.Empty;
+
+    [PersistedSetting("Terminal")] public double TerminalFontSize { get; set; } = 13;
+
+    /// <summary>Colour scheme name; empty follows the app theme (dark or light). Unknown names do too.</summary>
+    [PersistedSetting("Terminal")] public string TerminalColorScheme { get; set; } = string.Empty;
+
+    /// <summary>Lines kept above the screen, per terminal.</summary>
+    [PersistedSetting("Terminal")] public int TerminalScrollbackLines { get; set; } = DefaultTerminalScrollback;
+
+    [PersistedSetting("Terminal")] public TerminalCursorShape TerminalCursorShape { get; set; }
+
+    [PersistedSetting("Terminal")] public bool TerminalCursorBlink { get; set; }
+
+    [PersistedSetting("Terminal")] public bool TerminalCopyOnSelect { get; set; }
+
+    [PersistedSetting("Terminal")] public TerminalRightClick TerminalRightClick { get; set; }
+
+    /// <summary>Ask before pasting several lines into a program that would run them one by one.</summary>
+    [PersistedSetting("Terminal")] public bool TerminalConfirmMultiLinePaste { get; set; } = true;
+
+    [PersistedSetting("Terminal")] public bool TerminalVisualBell { get; set; } = true;
+
+    /// <summary>Let programs in a session put text on the clipboard (OSC 52).</summary>
+    [PersistedSetting("Terminal")] public bool TerminalAllowClipboardWrite { get; set; }
+
+    // ── Connection tree ──────────────────────────────────────────────────
+
+    /// <summary>A single click opens a connection (legacy SingleClickOnConnectionOpensIt).</summary>
+    [PersistedSetting("ConnectionTree")] public bool SingleClickOpensConnection { get; set; }
+
+    /// <summary>A single click on a connected connection shows its tab (legacy SingleClickSwitchesToOpenConnection).</summary>
+    [PersistedSetting("ConnectionTree")] public bool SingleClickShowsSession { get; set; }
+
+    /// <summary>Select the active tab's connection in the tree (legacy TrackActiveConnectionInConnectionTree).</summary>
+    [PersistedSetting("ConnectionTree")] public bool TrackActiveConnection { get; set; }
+
+    /// <summary>Renaming a connection also sets its host name (legacy SetHostnameLikeDisplayName).</summary>
+    [PersistedSetting("ConnectionTree")] public bool SetHostnameLikeDisplayName { get; set; }
+
     // ── Connections ──────────────────────────────────────────────────────
 
     /// <summary>Protocol preselected for new / quick connections; one of <see cref="DefaultProtocolChoices"/>.</summary>
     [PersistedSetting("Connections")] public string DefaultProtocol { get; set; } = "SSH";
 
     [PersistedSetting("Connections")] public int ConnectTimeoutSeconds { get; set; } = 10;
+
+    /// <summary>What fills a connection's empty username, password and domain (legacy EmptyCredentials).</summary>
+    [PersistedSetting("Connections")] public EmptyCredentialSource EmptyCredentials { get; set; }
+
+    /// <summary>Domain used for RDP connections that do not specify one.</summary>
+    [PersistedSetting("Connections")] public string DefaultDomain { get; set; } = string.Empty;
+
+    /// <summary>
+    /// Password used for SSH and RDP connections that do not specify one, encrypted with the platform crypto
+    /// provider (DPAPI / key file).
+    /// </summary>
+    [PersistedSetting("Connections")] public string DefaultPasswordProtected { get; set; } = string.Empty;
 
     /// <summary>Username used when a connection does not specify one.</summary>
     [PersistedSetting("Connections")] public string DefaultUsername { get; set; } = string.Empty;
@@ -480,6 +548,12 @@ public sealed class AppSettings
         if (ReconnectAttempts is < MinReconnectAttempts or > MaxReconnectAttempts)
             errors.Add($"Reconnect attempts must be between {MinReconnectAttempts} and {MaxReconnectAttempts}.");
 
+        if (!IsValidTerminalFontSize)
+            errors.Add($"Terminal font size must be between {MinTerminalFontSize} and {MaxTerminalFontSize}.");
+
+        if (TerminalScrollbackLines is < 0 or > MaxTerminalScrollback)
+            errors.Add($"Terminal scrollback must be between 0 and {MaxTerminalScrollback} lines.");
+
         if (!DefaultProtocolChoices.Contains(DefaultProtocol))
             errors.Add($"Default protocol must be one of: {string.Join(", ", DefaultProtocolChoices)}.");
 
@@ -488,7 +562,9 @@ public sealed class AppSettings
 
         if (!Enum.IsDefined(StartupBehavior) || !Enum.IsDefined(ConfirmCloseConnection)
             || !Enum.IsDefined(Theme) || !Enum.IsDefined(UpdateChannel)
-            || !Enum.IsDefined(BackupFrequency) || !Enum.IsDefined(SqlServerType) || !Enum.IsDefined(LogLevel))
+            || !Enum.IsDefined(BackupFrequency) || !Enum.IsDefined(SqlServerType) || !Enum.IsDefined(LogLevel)
+            || !Enum.IsDefined(TerminalCursorShape) || !Enum.IsDefined(TerminalRightClick)
+            || !Enum.IsDefined(EmptyCredentials))
             errors.Add("An option has an unknown value.");
 
         ValidateExternalProviders(errors);
@@ -526,6 +602,9 @@ public sealed class AppSettings
         return errors;
     }
 
+    private bool IsValidTerminalFontSize =>
+        !double.IsNaN(TerminalFontSize) && TerminalFontSize is >= MinTerminalFontSize and <= MaxTerminalFontSize;
+
     /// <summary>
     /// Replaces every invalid value with its default (used after loading a hand-edited or old file).
     /// Returns the names of the properties that were reset.
@@ -559,6 +638,15 @@ public sealed class AppSettings
             v => SshKeepAliveIntervalSeconds = v, defaults.SshKeepAliveIntervalSeconds);
         Fix<double>(nameof(FontSize), double.IsNaN(FontSize) || FontSize is < MinFontSize or > MaxFontSize,
             v => FontSize = v, defaults.FontSize);
+        Fix<double>(nameof(TerminalFontSize), !IsValidTerminalFontSize, v => TerminalFontSize = v, defaults.TerminalFontSize);
+        Fix<int>(nameof(TerminalScrollbackLines), TerminalScrollbackLines is < 0 or > MaxTerminalScrollback,
+            v => TerminalScrollbackLines = v, defaults.TerminalScrollbackLines);
+        Fix<TerminalCursorShape>(nameof(TerminalCursorShape), !Enum.IsDefined(TerminalCursorShape),
+            v => TerminalCursorShape = v, defaults.TerminalCursorShape);
+        Fix<TerminalRightClick>(nameof(TerminalRightClick), !Enum.IsDefined(TerminalRightClick),
+            v => TerminalRightClick = v, defaults.TerminalRightClick);
+        Fix<EmptyCredentialSource>(nameof(EmptyCredentials), !Enum.IsDefined(EmptyCredentials),
+            v => EmptyCredentials = v, defaults.EmptyCredentials);
         Fix<string>(nameof(DefaultProtocol), !DefaultProtocolChoices.Contains(DefaultProtocol),
             v => DefaultProtocol = v, defaults.DefaultProtocol);
         Fix<string>(nameof(StartupFilePath), StartupFilePath is null, v => StartupFilePath = v, string.Empty);

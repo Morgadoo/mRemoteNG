@@ -62,6 +62,9 @@
                             <DataTemplate DataType="{x:Type vm:AppearanceSettingsViewModel}">
                                 <pages:AppearanceSettingsPage/>
                             </DataTemplate>
+                            <DataTemplate DataType="{x:Type vm:TerminalSettingsViewModel}">
+                                <pages:TerminalSettingsPage/>
+                            </DataTemplate>
                             <DataTemplate DataType="{x:Type vm:ConnectionSettingsViewModel}">
                                 <pages:ConnectionSettingsPage/>
                             </DataTemplate>

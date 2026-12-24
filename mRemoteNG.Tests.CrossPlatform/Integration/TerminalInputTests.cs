@@ -166,7 +166,7 @@ public sealed class TerminalInputTests
             await Task.Delay(50);
 
         var text = view.GetScreenText();
-        text.Should().Contain("$", $"the login shell printed no prompt. Screen:\n[{text}]");
+        text.Should().ContainAny(["$", "#"], $"the login shell printed no prompt. Screen:\n[{text}]");
 
         view.RaiseEvent(new TextInputEventArgs
         {

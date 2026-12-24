@@ -56,8 +56,11 @@ public readonly record struct TerminalAttributes(TerminalColor Foreground, Termi
 /// One character cell on the screen.
 /// <see cref="Width"/> is 1 for a normal character, 2 for the first cell of a double-width
 /// character and 0 for the spacer cell that follows it.
+/// <see cref="Wrapped"/> is set on the last cell of a line that continues on the next one (auto-wrap), so copying
+/// and link detection can join the two. <see cref="Link"/> is the OSC 8 hyperlink of the cell
+/// (<see cref="TerminalScreen.GetLink"/>), 0 for none.
 /// </summary>
-public readonly record struct TerminalCell(Rune Rune, TerminalAttributes Attributes, int Width = 1)
+public readonly record struct TerminalCell(Rune Rune, TerminalAttributes Attributes, byte Width = 1, bool Wrapped = false, ushort Link = 0)
 {
     public static readonly Rune Space = new(' ');
 

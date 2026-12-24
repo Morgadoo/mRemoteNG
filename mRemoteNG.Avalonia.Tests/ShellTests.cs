@@ -107,7 +107,7 @@ public class ShellTests
 
         try
         {
-            await WaitUntil(() => view!.GetScreenText().Contains('$'), timeoutMs: 5000);
+            await WaitUntil(() => view!.GetScreenText().IndexOfAny(['$', '#']) >= 0, timeoutMs: 5000);
         }
         catch (TimeoutException)
         {

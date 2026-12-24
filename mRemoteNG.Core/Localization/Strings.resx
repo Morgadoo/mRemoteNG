@@ -2847,4 +2847,112 @@ Use “Exit full screen” at the top of that window to bring it back.</value>
     <value>More folders to load plugins from, separated by semicolons (;).</value>
     <comment>Options &gt; Plugins</comment>
   </data>
+  <data name="TerminalOpenLink" xml:space="preserve">
+    <value>Open link</value>
+  </data>
+  <data name="TerminalCopyLink" xml:space="preserve">
+    <value>Copy link</value>
+  </data>
+  <data name="TerminalSelectAll" xml:space="preserve">
+    <value>Select all</value>
+  </data>
+  <data name="TerminalFind" xml:space="preserve">
+    <value>Find…</value>
+  </data>
+  <data name="TerminalFindPrevious" xml:space="preserve">
+    <value>Previous match (Enter)</value>
+  </data>
+  <data name="TerminalFindNext" xml:space="preserve">
+    <value>Next match (Shift+Enter)</value>
+  </data>
+  <data name="TerminalClearScrollback" xml:space="preserve">
+    <value>Clear scrollback</value>
+  </data>
+  <data name="TerminalResetZoom" xml:space="preserve">
+    <value>Reset zoom</value>
+  </data>
+  <data name="TerminalLogToFile" xml:space="preserve">
+    <value>Log to file…</value>
+  </data>
+  <data name="TerminalStopLogging" xml:space="preserve">
+    <value>Stop logging to {0}</value>
+  </data>
+  <data name="TerminalPageDescription" xml:space="preserve">
+    <value>Colours, font and mouse behaviour of SSH, Telnet, rlogin, raw and local terminals.</value>
+  </data>
+  <data name="TerminalColorScheme" xml:space="preserve">
+    <value>Colour scheme</value>
+  </data>
+  <data name="TerminalSchemeFollowTheme" xml:space="preserve">
+    <value>Follow the app theme</value>
+  </data>
+  <data name="TerminalFontDescription" xml:space="preserve">
+    <value>A monospace font installed on this computer.</value>
+  </data>
+  <data name="TerminalFontWatermark" xml:space="preserve">
+    <value>(default)</value>
+  </data>
+  <data name="TerminalFontSizeDescription" xml:space="preserve">
+    <value>Ctrl+mouse wheel zooms a single terminal.</value>
+  </data>
+  <data name="TerminalCursor" xml:space="preserve">
+    <value>Cursor</value>
+  </data>
+  <data name="TerminalCursorBlock" xml:space="preserve">
+    <value>Block</value>
+  </data>
+  <data name="TerminalCursorUnderline" xml:space="preserve">
+    <value>Underline</value>
+  </data>
+  <data name="TerminalCursorBar" xml:space="preserve">
+    <value>Bar</value>
+  </data>
+  <data name="TerminalCursorBlink" xml:space="preserve">
+    <value>Blinking cursor</value>
+  </data>
+  <data name="TerminalBehaviour" xml:space="preserve">
+    <value>Behaviour</value>
+  </data>
+  <data name="TerminalScrollback" xml:space="preserve">
+    <value>Scrollback lines</value>
+  </data>
+  <data name="TerminalScrollbackDescription" xml:space="preserve">
+    <value>Lines kept above the screen, for each terminal.</value>
+  </data>
+  <data name="TerminalRightClick" xml:space="preserve">
+    <value>Right click</value>
+  </data>
+  <data name="TerminalRightClickMenu" xml:space="preserve">
+    <value>Open the menu</value>
+  </data>
+  <data name="TerminalRightClickCopyOrPaste" xml:space="preserve">
+    <value>Copy the selection, or paste</value>
+  </data>
+  <data name="TerminalCopyOnSelect" xml:space="preserve">
+    <value>Copy text as soon as it is selected</value>
+  </data>
+  <data name="TerminalConfirmPaste" xml:space="preserve">
+    <value>Ask before pasting several lines</value>
+  </data>
+  <data name="TerminalConfirmPasteDescription" xml:space="preserve">
+    <value>A shell runs each pasted line as a command.</value>
+  </data>
+  <data name="TerminalVisualBell" xml:space="preserve">
+    <value>Flash when a program rings the bell</value>
+  </data>
+  <data name="TerminalAllowClipboard" xml:space="preserve">
+    <value>Let programs write to the clipboard</value>
+  </data>
+  <data name="TerminalAllowClipboardDescription" xml:space="preserve">
+    <value>Remote programs such as tmux and vim can then replace the clipboard's text.</value>
+  </data>
+  <data name="TerminalPasteTitle" xml:space="preserve">
+    <value>Paste several lines?</value>
+  </data>
+  <data name="TerminalPasteQuestionFormat" xml:space="preserve">
+    <value>The clipboard has {0} lines. The terminal may run each one as a command.</value>
+  </data>
+  <data name="TerminalPasteConfirm" xml:space="preserve">
+    <value>Paste</value>
+  </data>
 </root>

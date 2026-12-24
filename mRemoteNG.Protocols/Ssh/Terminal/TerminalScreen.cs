@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using mRemoteNG.Core.Settings;
 
 namespace mRemoteNG.Protocols.Ssh.Terminal;
 
@@ -12,10 +13,12 @@ namespace mRemoteNG.Protocols.Ssh.Terminal;
 /// (ED/EL/ECH), insert/delete (ICH/DCH/IL/DL), scrolling (SU/SD, IND/RI/NEL), scroll regions
 /// (DECSTBM), origin mode, auto-wrap, insert mode, tab stops, DEC line drawing, save/restore
 /// cursor, the alternate screen (47/1047/1049), cursor visibility, application cursor keys,
-/// bracketed paste, mouse tracking (1000/1002/1003/1006), DSR/DA replies, OSC window titles
-/// and a scrollback buffer.
+/// bracketed paste, mouse tracking (1000/1002/1003/1006), focus reporting (1004), synchronized
+/// output (2026), cursor styles (DECSCUSR), DSR/DA/DECRQM replies, OSC window titles, hyperlinks (OSC 8),
+/// default colour queries (OSC 10/11), clipboard writes (OSC 52, reported as an event) and a scrollback buffer.
 /// East Asian wide and fullwidth characters, and emoji, occupy two cells
-/// (<see cref="DisplayWidth"/>); the second cell is a spacer.
+/// (<see cref="DisplayWidth"/>); the second cell is a spacer. A combining mark is merged into the character
+/// before it when Unicode has a precomposed form, and is dropped otherwise (a cell holds one code point).
 ///
 /// Not thread-safe: callers serialise access (the view locks around feeding and rendering).
 /// </summary>
@@ -23,6 +26,11 @@ public sealed class TerminalScreen
 {
     private const int MaxParameterValue = 65535;
     private const int MaxStringLength = 4096;
+
+    /// <summary>Longest OSC 52 payload accepted; a longer one is discarded rather than cut.</summary>
+    private const int MaxClipboardLength = 1024 * 1024;
+
+    private const int MaxLinks = ushort.MaxValue;
 
     private enum ParserState
     {
@@ -49,12 +57,17 @@ public sealed class TerminalScreen
     private readonly Buffer _main = new();
     private readonly Buffer _alternate = new();
     private Buffer _buffer;
-    private readonly List<TerminalCell[]> _scrollback = [];
+    private readonly ScrollbackBuffer _scrollback;
+    private readonly List<string> _links = [];
+    private readonly Dictionary<string, ushort> _linkIds = [];
+    private ushort _currentLink;
     private bool[] _tabStops = [];
 
     // Parser state
     private ParserState _state = ParserState.Ground;
-    private readonly StringBuilder _params = new();
+    private readonly char[] _params = new char[256];
+    private int _paramsLength;
+    private readonly List<int[]> _parsedParams = [];
     private readonly StringBuilder _intermediates = new();
     private readonly StringBuilder _oscText = new();
     private char _privateMarker;
@@ -76,7 +89,7 @@ public sealed class TerminalScreen
     {
         Columns = Math.Max(1, columns);
         Rows = Math.Max(1, rows);
-        ScrollbackLimit = Math.Max(0, scrollbackLimit);
+        _scrollback = new ScrollbackBuffer(scrollbackLimit);
         _buffer = _main;
         _main.Lines = NewLines(Rows, Columns, TerminalAttributes.Default);
         _alternate.Lines = NewLines(Rows, Columns, TerminalAttributes.Default);
@@ -86,12 +99,39 @@ public sealed class TerminalScreen
 
     public int Columns { get; private set; }
     public int Rows { get; private set; }
-    public int ScrollbackLimit { get; }
+
+    /// <summary>Lines kept in <see cref="Scrollback"/>; lowering it drops the oldest ones.</summary>
+    public int ScrollbackLimit
+    {
+        get => _scrollback.Capacity;
+        set
+        {
+            _scrollback.SetCapacity(value);
+            Version++;
+        }
+    }
+
     public int CursorRow { get; private set; }
     public int CursorColumn { get; private set; }
     public bool CursorVisible { get; private set; } = true;
     public bool ApplicationCursorKeys { get; private set; }
     public bool BracketedPaste { get; private set; }
+
+    /// <summary>The cursor style the program asked for (DECSCUSR), or null for the user's own choice.</summary>
+    public TerminalCursorShape? CursorShape { get; private set; }
+
+    /// <summary>Blinking as asked for with DECSCUSR, or null for the user's own choice.</summary>
+    public bool? CursorBlink { get; private set; }
+
+    /// <summary>The host wants to know when the terminal gains or loses the keyboard focus (DECSET 1004).</summary>
+    public bool FocusReporting { get; private set; }
+
+    /// <summary>A program is in the middle of redrawing the screen (DECSET 2026); renderers should wait.</summary>
+    public bool SynchronizedOutput { get; private set; }
+
+    /// <summary>The default colours (0xRRGGBB) reported to programs that ask for them (OSC 10/11).</summary>
+    public (uint Foreground, uint Background) DefaultColors { get; set; } =
+        (TerminalPalette.DefaultForeground, TerminalPalette.DefaultBackground);
 
     /// <summary>Button clicks are reported to the host (DECSET 1000).</summary>
     public bool MouseClickTracking { get; private set; }
@@ -117,12 +157,24 @@ public sealed class TerminalScreen
     public long Version { get; private set; }
 
     /// <summary>Lines scrolled off the top of the main screen, oldest first.</summary>
-    public IReadOnlyList<TerminalCell[]> Scrollback => _scrollback;
+    public ScrollbackBuffer Scrollback => _scrollback;
+
+    /// <summary>
+    /// The permanent number of the first screen line: every line that ever scrolled off, kept or dropped, comes
+    /// before it. A line keeps its number when it moves into the scrollback.
+    /// </summary>
+    public long FirstScreenLine => _scrollback.Dropped + _scrollback.Count;
 
     /// <summary>Replies the terminal must send back to the host (cursor position reports, device attributes).</summary>
     public event Action<string>? Response;
 
     public event Action? Bell;
+
+    /// <summary>A program wants to put text on the clipboard (OSC 52). Whether to allow it is the view's decision.</summary>
+    public event Action<string>? ClipboardWrite;
+
+    /// <summary>The target of a cell's hyperlink (<see cref="TerminalCell.Link"/>), or null.</summary>
+    public string? GetLink(ushort id) => id > 0 && id <= _links.Count ? _links[id - 1] : null;
 
     public TerminalCell GetCell(int row, int column) => _buffer.Lines[row][column];
 
@@ -152,9 +204,68 @@ public sealed class TerminalScreen
 
     public void Feed(string text)
     {
-        foreach (char c in text)
-            Process(c);
+        int i = 0;
+        while (i < text.Length)
+        {
+            // Plain text between escape sequences is by far the most common input: print it in one go.
+            if (_state == ParserState.Ground && !_insertMode && (_activeCharset == 0 ? _g0 : _g1) != '0')
+            {
+                int length = PrintableAsciiLength(text.AsSpan(i));
+                if (length > 0)
+                {
+                    PrintAscii(text.AsSpan(i, length));
+                    i += length;
+                    continue;
+                }
+            }
+            Process(text[i++]);
+        }
         Version++;
+    }
+
+    private static int PrintableAsciiLength(ReadOnlySpan<char> text)
+    {
+        int end = text.IndexOfAnyExceptInRange(' ', '~');
+        return end < 0 ? text.Length : end;
+    }
+
+    /// <summary>Same as <see cref="Print"/> for every character, a line at a time.</summary>
+    private void PrintAscii(ReadOnlySpan<char> text)
+    {
+        _pendingHighSurrogate = '\0';
+        _lastPrinted = new Rune(text[^1]);
+        while (text.Length > 0)
+        {
+            if (_wrapPending && _autoWrap)
+                WrapLine();
+            _wrapPending = false;
+
+            var line = _buffer.Lines[CursorRow];
+            int count = Math.Min(text.Length, Columns - CursorColumn);
+            DetachWideNeighbours(line, CursorColumn, count);
+            var cell = new TerminalCell(TerminalCell.Space, CurrentAttributes, Link: _currentLink);
+            for (int i = 0; i < count; i++)
+                line[CursorColumn + i] = cell with { Rune = new Rune(text[i]) };
+            text = text[count..];
+
+            if (CursorColumn + count < Columns)
+            {
+                CursorColumn += count;
+                return;
+            }
+
+            CursorColumn = Columns - 1;
+            if (_autoWrap)
+            {
+                _wrapPending = true;
+            }
+            else if (text.Length > 0)
+            {
+                // Without auto-wrap everything else lands on the last column; only the final character stays.
+                line[^1] = cell with { Rune = new Rune(text[^1]) };
+                return;
+            }
+        }
     }
 
     private void Process(char c)
@@ -176,7 +287,7 @@ public sealed class TerminalScreen
             case ParserState.Osc:
                 if (c == '\a') { DispatchOsc(); _state = ParserState.Ground; }
                 else if (c == '\x1b') _state = ParserState.OscEscape;
-                else if (_oscText.Length < MaxStringLength) _oscText.Append(c);
+                else AppendOsc(c);
                 break;
             case ParserState.OscEscape:
                 // ESC \ (ST) terminates; anything else aborts the string and starts a new escape.
@@ -193,6 +304,14 @@ public sealed class TerminalScreen
                 break;
         }
     }
+
+    private void AppendOsc(char c)
+    {
+        if (_oscText.Length < MaxStringLength || (IsClipboardString() && _oscText.Length <= MaxClipboardLength))
+            _oscText.Append(c);
+    }
+
+    private bool IsClipboardString() => _oscText.Length > 3 && _oscText[0] == '5' && _oscText[1] == '2' && _oscText[2] == ';';
 
     private void Ground(char c)
     {
@@ -260,7 +379,7 @@ public sealed class TerminalScreen
         {
             case '[':
                 _state = ParserState.Csi;
-                _params.Clear();
+                _paramsLength = 0;
                 _intermediates.Clear();
                 _privateMarker = '\0';
                 break;
@@ -331,11 +450,11 @@ public sealed class TerminalScreen
     {
         if (c >= '0' && c <= '9' || c == ';' || c == ':')
         {
-            if (_params.Length < 256) _params.Append(c);
+            if (_paramsLength < _params.Length) _params[_paramsLength++] = c;
         }
         else if (c is '?' or '>' or '<' or '=')
         {
-            if (_params.Length == 0) _privateMarker = c;
+            if (_paramsLength == 0) _privateMarker = c;
         }
         else if (c >= 0x20 && c <= 0x2F)
         {
@@ -344,7 +463,7 @@ public sealed class TerminalScreen
         else if (c >= 0x40 && c <= 0x7E)
         {
             _state = ParserState.Ground;
-            DispatchCsi(c, ParseParameters(_params.ToString()));
+            DispatchCsi(c, ParseParameters(_params.AsSpan(0, _paramsLength)));
         }
         else if (c == '\x1b')
         {
@@ -360,28 +479,46 @@ public sealed class TerminalScreen
         }
     }
 
-    /// <summary>Parameters as groups of colon-separated sub-parameters; -1 marks an omitted value.</summary>
-    private static List<int[]> ParseParameters(string text)
+    /// <summary>
+    /// Parameters as groups of colon-separated sub-parameters; -1 marks an omitted value. The list is reused by the
+    /// next sequence, and the usual one-value groups are shared: neither may be kept or changed.
+    /// </summary>
+    private List<int[]> ParseParameters(ReadOnlySpan<char> text)
     {
-        var result = new List<int[]>();
+        var result = _parsedParams;
+        result.Clear();
         if (text.Length == 0)
             return result;
 
-        foreach (var group in text.Split(';'))
+        foreach (var range in text.Split(';'))
         {
-            var parts = group.Split(':');
-            var values = new int[parts.Length];
-            for (int i = 0; i < parts.Length; i++)
+            var group = text[range];
+            if (!group.Contains(':'))
             {
-                values[i] = parts[i].Length == 0
-                    ? -1
-                    : int.TryParse(parts[i], NumberStyles.None, CultureInfo.InvariantCulture, out var v)
-                        ? Math.Min(v, MaxParameterValue)
-                        : MaxParameterValue;
+                int value = ParseParameter(group);
+                result.Add(value < SingleValues.Length - 1 ? SingleValues[value + 1] : [value]);
+                continue;
             }
+
+            var values = new int[group.Count(':') + 1];
+            int index = 0;
+            foreach (var part in group.Split(':'))
+                values[index++] = ParseParameter(group[part]);
             result.Add(values);
         }
         return result;
+    }
+
+    /// <summary>Shared groups for the values -1…255 (index = value + 1).</summary>
+    private static readonly int[][] SingleValues = [.. Enumerable.Range(-1, 257).Select(v => new[] { v })];
+
+    private static int ParseParameter(ReadOnlySpan<char> text)
+    {
+        if (text.Length == 0)
+            return -1;
+        return int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out var value)
+            ? Math.Min(value, MaxParameterValue)
+            : MaxParameterValue;
     }
 
     /// <summary>Parameter <paramref name="index"/>, with omitted or zero values replaced by <paramref name="defaultValue"/>.</summary>
@@ -403,6 +540,11 @@ public sealed class TerminalScreen
                 foreach (var group in p)
                     SetPrivateMode(group[0], final == 'h');
             }
+            else if (final == 'p' && intermediates == "$")
+            {
+                int mode = Param(p, 0, 0);
+                Response?.Invoke($"\x1b[?{mode};{PrivateModeState(mode)}$y");
+            }
             return;
         }
 
@@ -421,8 +563,13 @@ public sealed class TerminalScreen
             SoftReset();
             return;
         }
+        if (intermediates == " " && final == 'q')
+        {
+            SetCursorStyle(Param(p, 0, 0));
+            return;
+        }
         if (intermediates.Length > 0)
-            return; // DECSCUSR (" q") and other intermediate sequences are not rendered
+            return;
 
         if (final != 'm' && final != 'b')
             _wrapPending = false;
@@ -503,8 +650,84 @@ public sealed class TerminalScreen
         int separator = text.IndexOf(';');
         if (separator <= 0)
             return;
-        if (text[..separator] is "0" or "2")
-            Title = text[(separator + 1)..];
+        var value = text[(separator + 1)..];
+        switch (text[..separator])
+        {
+            case "0":
+            case "2":
+                Title = value;
+                break;
+            case "8":
+                SetHyperlink(value);
+                break;
+            case "10" when value == "?":
+                ReportColor(10, DefaultColors.Foreground);
+                break;
+            case "11" when value == "?":
+                ReportColor(11, DefaultColors.Background);
+                break;
+            case "52":
+                WriteClipboard(value);
+                break;
+        }
+    }
+
+    /// <summary>OSC 8 ; params ; URI: following text links to the URI; an empty one ends the link.</summary>
+    private void SetHyperlink(string value)
+    {
+        int separator = value.IndexOf(';');
+        var uri = separator < 0 ? string.Empty : value[(separator + 1)..];
+        if (uri.Length == 0)
+        {
+            _currentLink = 0;
+        }
+        else if (_linkIds.TryGetValue(uri, out var id))
+        {
+            _currentLink = id;
+        }
+        else if (_links.Count < MaxLinks)
+        {
+            _links.Add(uri);
+            _currentLink = _linkIds[uri] = (ushort)_links.Count;
+        }
+        else
+        {
+            _currentLink = 0;
+        }
+    }
+
+    /// <summary>xterm's reply to a colour query, with each channel widened to 16 bits.</summary>
+    private void ReportColor(int code, uint rgb)
+    {
+        uint r = (rgb >> 16) & 0xFF, g = (rgb >> 8) & 0xFF, b = rgb & 0xFF;
+        Response?.Invoke($"\x1b]{code};rgb:{r:x2}{r:x2}/{g:x2}{g:x2}/{b:x2}{b:x2}\x1b\\");
+    }
+
+    /// <summary>OSC 52 ; selection ; base64. Queries ("?") are never answered: they would leak the clipboard.</summary>
+    private void WriteClipboard(string value)
+    {
+        int separator = value.IndexOf(';');
+        if (separator < 0 || ClipboardWrite is null || value.Length + 3 > MaxClipboardLength)
+            return;
+        var data = value.AsSpan(separator + 1);
+        if (data.Length == 0 || data is "?")
+            return;
+        var bytes = new byte[data.Length / 4 * 3 + 3];
+        if (Convert.TryFromBase64Chars(data, bytes, out int written))
+            ClipboardWrite.Invoke(Encoding.UTF8.GetString(bytes, 0, written));
+    }
+
+    /// <summary>DECSCUSR: 0 default, 1/2 block, 3/4 underline, 5/6 bar; odd numbers blink.</summary>
+    private void SetCursorStyle(int style)
+    {
+        CursorShape = style switch
+        {
+            1 or 2 => TerminalCursorShape.Block,
+            3 or 4 => TerminalCursorShape.Underline,
+            5 or 6 => TerminalCursorShape.Bar,
+            _ => null,
+        };
+        CursorBlink = style is >= 1 and <= 6 ? style % 2 == 1 : null;
     }
 
     // ── SGR ────────────────────────────────────────────────────────────────
@@ -626,6 +849,8 @@ public sealed class TerminalScreen
             case 7: _autoWrap = on; break;
             case 25: CursorVisible = on; break;
             case 1000: MouseClickTracking = on; break;
+            case 1004: FocusReporting = on; break;
+            case 2026: SynchronizedOutput = on; break;
             case 1002: MouseDragTracking = on; break;
             case 1003: MouseMoveTracking = on; break;
             case 1006: MouseSgrEncoding = on; break;
@@ -653,6 +878,28 @@ public sealed class TerminalScreen
         }
     }
 
+    /// <summary>DECRQM state of a private mode: 1 set, 2 reset, 0 not recognised.</summary>
+    private int PrivateModeState(int mode)
+    {
+        bool? on = mode switch
+        {
+            1 => ApplicationCursorKeys,
+            6 => _originMode,
+            7 => _autoWrap,
+            25 => CursorVisible,
+            47 or 1047 or 1049 => IsAlternateScreen,
+            1000 => MouseClickTracking,
+            1002 => MouseDragTracking,
+            1003 => MouseMoveTracking,
+            1004 => FocusReporting,
+            1006 => MouseSgrEncoding,
+            2004 => BracketedPaste,
+            2026 => SynchronizedOutput,
+            _ => null,
+        };
+        return on switch { true => 1, false => 2, null => 0 };
+    }
+
     private void SwitchScreen(bool alternate, bool clearAlternate)
     {
         var target = alternate ? _alternate : _main;
@@ -675,13 +922,13 @@ public sealed class TerminalScreen
 
         int width = DisplayWidth.Of(rune);
         if (width < 1)
+        {
+            CombineWithPrevious(rune);
             return;
+        }
 
         if (_wrapPending && _autoWrap)
-        {
-            CursorColumn = 0;
-            Index();
-        }
+            WrapLine();
         _wrapPending = false;
 
         // A double-width character that does not fit on the rest of the line wraps first
@@ -690,8 +937,7 @@ public sealed class TerminalScreen
         {
             if (!_autoWrap)
                 return;
-            CursorColumn = 0;
-            Index();
+            WrapLine();
         }
 
         var line = _buffer.Lines[CursorRow];
@@ -701,11 +947,16 @@ public sealed class TerminalScreen
             if (count > 0)
                 Array.Copy(line, CursorColumn, line, CursorColumn + width, count);
         }
+        else
+        {
+            DetachWideNeighbours(line, CursorColumn, width);
+        }
 
-        line[CursorColumn] = new TerminalCell(rune, CurrentAttributes, width);
+        line[CursorColumn] = new TerminalCell(rune, CurrentAttributes, (byte)width, Link: _currentLink);
         if (width == 2)
-            line[CursorColumn + 1] = TerminalCell.Spacer(CurrentAttributes);
-        RepairLine(line);
+            line[CursorColumn + 1] = TerminalCell.Spacer(CurrentAttributes) with { Link = _currentLink };
+        if (_insertMode)
+            RepairLine(line);
         _lastPrinted = rune;
 
         if (CursorColumn + width >= Columns)
@@ -716,6 +967,47 @@ public sealed class TerminalScreen
         else
         {
             CursorColumn += width;
+        }
+    }
+
+    /// <summary>Auto-wrap: continues on the next line and remembers that the two lines belong together.</summary>
+    private void WrapLine()
+    {
+        var line = _buffer.Lines[CursorRow];
+        line[^1] = line[^1] with { Wrapped = true };
+        CursorColumn = 0;
+        Index();
+    }
+
+    /// <summary>
+    /// Before <paramref name="count"/> cells from <paramref name="column"/> are overwritten: blanks the half of a
+    /// double-width character that would remain on either side.
+    /// </summary>
+    private static void DetachWideNeighbours(TerminalCell[] line, int column, int count)
+    {
+        if (line[column].IsSpacer && column > 0)
+            line[column - 1] = TerminalCell.Blank(line[column - 1].Attributes);
+        int next = column + count;
+        if (next < line.Length && line[next].IsSpacer)
+            line[next] = TerminalCell.Blank(line[next].Attributes);
+    }
+
+    /// <summary>Merges a combining mark into the character before the cursor ("e" + U+0301 = "é").</summary>
+    private void CombineWithPrevious(Rune mark)
+    {
+        int column = _wrapPending ? CursorColumn : CursorColumn - 1;
+        var line = _buffer.Lines[CursorRow];
+        if (column > 0 && line[column].IsSpacer)
+            column--;
+        if (column < 0 || Rune.GetUnicodeCategory(mark) != UnicodeCategory.NonSpacingMark)
+            return;
+
+        var composed = (line[column].Rune.ToString() + mark).Normalize(NormalizationForm.FormC);
+        if (Rune.DecodeFromUtf16(composed, out var rune, out int consumed) == System.Buffers.OperationStatus.Done
+            && consumed == composed.Length)
+        {
+            line[column] = line[column] with { Rune = rune };
+            _lastPrinted = rune;
         }
     }
 
@@ -964,10 +1256,23 @@ public sealed class TerminalScreen
         n = Math.Min(n, bottom - top + 1);
         if (toScrollback && ScrollbackLimit > 0)
         {
+            var blank = ErasedCell();
             for (int i = 0; i < n; i++)
-                _scrollback.Add(lines[top + i]);
-            if (_scrollback.Count > ScrollbackLimit)
-                _scrollback.RemoveRange(0, _scrollback.Count - ScrollbackLimit);
+            {
+                // A full scrollback hands back its oldest line, which becomes the new line at the bottom.
+                var recycled = _scrollback.Add(lines[top]);
+                Array.Copy(lines, top + 1, lines, top, bottom - top);
+                if (recycled is not null && recycled.Length == Columns)
+                {
+                    Array.Fill(recycled, blank);
+                    lines[bottom] = recycled;
+                }
+                else
+                {
+                    lines[bottom] = NewLine(Columns, blank);
+                }
+            }
+            return;
         }
         Array.Copy(lines, top + n, lines, top, bottom - top + 1 - n);
         for (int r = bottom - n + 1; r <= bottom; r++)
@@ -1018,6 +1323,10 @@ public sealed class TerminalScreen
         _activeCharset = 0;
         _wrapPending = false;
         _buffer.Saved = null;
+        _currentLink = 0;
+        CursorShape = null;
+        CursorBlink = null;
+        SynchronizedOutput = false;
     }
 
     /// <summary>RIS: full reset to the initial state (scrollback is kept).</summary>
@@ -1025,6 +1334,7 @@ public sealed class TerminalScreen
     {
         SoftReset();
         BracketedPaste = false;
+        FocusReporting = false;
         _buffer = _main;
         _main.Saved = _alternate.Saved = null;
         _main.Lines = NewLines(Rows, Columns, TerminalAttributes.Default);
@@ -1068,8 +1378,6 @@ public sealed class TerminalScreen
         {
             for (int r = 0; r < dropTop && r < lines.Length; r++)
                 _scrollback.Add(lines[r]);
-            if (_scrollback.Count > ScrollbackLimit)
-                _scrollback.RemoveRange(0, _scrollback.Count - ScrollbackLimit);
         }
 
         for (int r = 0; r < rows; r++)

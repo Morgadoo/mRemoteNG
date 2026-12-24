@@ -1,0 +1,101 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:l="using:mRemoteNG.Avalonia.Localization"
+             xmlns:vm="using:mRemoteNG.Avalonia.ViewModels"
+             xmlns:ctl="using:mRemoteNG.Avalonia.Controls"
+             x:Class="mRemoteNG.Avalonia.Views.OptionsPages.TerminalSettingsPage"
+             x:DataType="vm:TerminalSettingsViewModel">
+    <StackPanel Classes="settings-page">
+        <StackPanel Classes="page-title">
+            <TextBlock Text="{l:Tr Terminal}" Classes="h1"/>
+            <TextBlock Text="{l:Tr TerminalPageDescription}" Classes="caption" TextWrapping="Wrap"/>
+        </StackPanel>
+
+        <StackPanel Classes="settings-group">
+            <TextBlock Text="{l:Tr Appearance}" Classes="h2"/>
+
+            <!-- Sample in the chosen colours and font -->
+            <Border x:Name="Preview" Background="{Binding SelectedScheme.Background}" CornerRadius="8" Padding="16,12"
+                    BorderBrush="{DynamicResource Border0Brush}" BorderThickness="1" ClipToBounds="True">
+                <StackPanel Spacing="2" TextElement.FontFamily="{Binding PreviewFontFamily}"
+                            TextElement.FontSize="{Binding FontSize}" TextElement.Foreground="{Binding SelectedScheme.Foreground}">
+                    <TextBlock><Run Text="admin@web-01" Foreground="{Binding SelectedScheme.Green}"/><Run Text=":"/><Run Text="~/app" Foreground="{Binding SelectedScheme.Blue}"/><Run Text="$ git status"/></TextBlock>
+                    <TextBlock><Run Text="modified:   deploy.yml" Foreground="{Binding SelectedScheme.Red}"/></TextBlock>
+                    <TextBlock><Run Text="warning:" Foreground="{Binding SelectedScheme.Yellow}"/><Run Text=" 2 files changed"/></TextBlock>
+                </StackPanel>
+            </Border>
+
+            <Border Classes="settings">
+                <StackPanel>
+                    <ctl:SettingRow Header="{l:Tr TerminalColorScheme}">
+                        <ComboBox Width="260" ItemsSource="{Binding Schemes}" SelectedItem="{Binding SelectedScheme}">
+                            <ComboBox.ItemTemplate>
+                                <DataTemplate x:DataType="vm:TerminalSchemeChoice">
+                                    <Grid ColumnDefinitions="Auto,*" MinWidth="200">
+                                        <Border Background="{Binding Background}" CornerRadius="4" Padding="4,3" Margin="0,0,10,0"
+                                                BorderBrush="{DynamicResource Border1Brush}" BorderThickness="1" VerticalAlignment="Center">
+                                            <ItemsControl ItemsSource="{Binding Samples}">
+                                                <ItemsControl.ItemsPanel>
+                                                    <ItemsPanelTemplate>
+                                                        <StackPanel Orientation="Horizontal" Spacing="2"/>
+                                                    </ItemsPanelTemplate>
+                                                </ItemsControl.ItemsPanel>
+                                                <ItemsControl.ItemTemplate>
+                                                    <DataTemplate x:DataType="IBrush">
+                                                        <Border Width="5" Height="8" CornerRadius="1" Background="{Binding}"/>
+                                                    </DataTemplate>
+                                                </ItemsControl.ItemTemplate>
+                                            </ItemsControl>
+                                        </Border>
+                                        <TextBlock Grid.Column="1" Text="{Binding DisplayName}" VerticalAlignment="Center"
+                                                   TextTrimming="CharacterEllipsis"/>
+                                    </Grid>
+                                </DataTemplate>
+                            </ComboBox.ItemTemplate>
+                        </ComboBox>
+                    </ctl:SettingRow>
+                    <ctl:SettingRow Header="{l:Tr FontFamily}" Description="{l:Tr TerminalFontDescription}">
+                        <TextBox Width="260" Text="{Binding FontFamily}" Watermark="{l:Tr TerminalFontWatermark}"/>
+                    </ctl:SettingRow>
+                    <ctl:SettingRow Header="{l:Tr FontSize}" Description="{l:Tr TerminalFontSizeDescription}">
+                        <NumericUpDown Width="140" Value="{Binding FontSize}" Minimum="{Binding MinFontSize}"
+                                       Maximum="{Binding MaxFontSize}" Increment="1" FormatString="0.#"/>
+                    </ctl:SettingRow>
+                    <ctl:SettingRow Header="{l:Tr TerminalCursor}">
+                        <ComboBox Width="260" ItemsSource="{Binding CursorShapes}" SelectedItem="{Binding SelectedCursorShape}"/>
+                    </ctl:SettingRow>
+                    <ctl:SettingRow Header="{l:Tr TerminalCursorBlink}">
+                        <CheckBox Classes="switch" IsChecked="{Binding CursorBlink}"/>
+                    </ctl:SettingRow>
+                </StackPanel>
+            </Border>
+        </StackPanel>
+
+        <StackPanel Classes="settings-group">
+            <TextBlock Text="{l:Tr TerminalBehaviour}" Classes="h2"/>
+            <Border Classes="settings">
+                <StackPanel>
+                    <ctl:SettingRow Header="{l:Tr TerminalScrollback}" Description="{l:Tr TerminalScrollbackDescription}">
+                        <NumericUpDown Width="140" Value="{Binding ScrollbackLines}" Minimum="0"
+                                       Maximum="{Binding MaxScrollback}" Increment="1000" FormatString="0"/>
+                    </ctl:SettingRow>
+                    <ctl:SettingRow Header="{l:Tr TerminalRightClick}">
+                        <ComboBox Width="260" ItemsSource="{Binding RightClickChoices}" SelectedItem="{Binding SelectedRightClick}"/>
+                    </ctl:SettingRow>
+                    <ctl:SettingRow Header="{l:Tr TerminalCopyOnSelect}">
+                        <CheckBox Classes="switch" IsChecked="{Binding CopyOnSelect}"/>
+                    </ctl:SettingRow>
+                    <ctl:SettingRow Header="{l:Tr TerminalConfirmPaste}" Description="{l:Tr TerminalConfirmPasteDescription}">
+                        <CheckBox Classes="switch" IsChecked="{Binding ConfirmMultiLinePaste}"/>
+                    </ctl:SettingRow>
+                    <ctl:SettingRow Header="{l:Tr TerminalVisualBell}">
+                        <CheckBox Classes="switch" IsChecked="{Binding VisualBell}"/>
+                    </ctl:SettingRow>
+                    <ctl:SettingRow Header="{l:Tr TerminalAllowClipboard}" Description="{l:Tr TerminalAllowClipboardDescription}">
+                        <CheckBox Classes="switch" IsChecked="{Binding AllowClipboardWrite}"/>
+                    </ctl:SettingRow>
+                </StackPanel>
+            </Border>
+        </StackPanel>
+    </StackPanel>
+</UserControl>

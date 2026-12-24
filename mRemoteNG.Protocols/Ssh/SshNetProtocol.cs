@@ -15,7 +15,7 @@ namespace mRemoteNG.Protocols.Ssh;
 ///   • Public-key, password and keyboard-interactive authentication
 ///   • An interactive xterm-256color shell in a <see cref="TerminalView"/>, resized with the view
 ///   • The connection's opening command, sent once the shell is open
-///   • Keep-alive messages every 30 seconds
+///   • Keep-alive messages at the interval of the options (30 seconds when not given)
 ///   • SSH options / PuTTY session settings carried in <see cref="SshExtras"/>: local, remote and
 ///     dynamic port forwardings, compression, HTTP/SOCKS proxy and "no shell" (-N); options the client
 ///     cannot honour are listed in the terminal as notices
@@ -23,7 +23,7 @@ namespace mRemoteNG.Protocols.Ssh;
 /// </summary>
 public sealed class SshNetProtocol : ProtocolBase, IVisualProtocol, ITerminalProtocol
 {
-    private static readonly TimeSpan KeepAliveInterval = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan DefaultKeepAliveInterval = TimeSpan.FromSeconds(30);
 
     private readonly ILogger<SshNetProtocol> _logger;
     private readonly SshConnector _connector;
@@ -65,7 +65,9 @@ public sealed class SshNetProtocol : ProtocolBase, IVisualProtocol, ITerminalPro
         {
             _client = await _connector.ConnectAsync(parameters, info => new SshClient(info), ct);
             _client.ErrorOccurred += OnErrorOccurred;
-            _client.KeepAliveInterval = KeepAliveInterval;
+            // The connector applies the user's setting (0 = off); this is for connections opened without one.
+            if (!parameters.Extras.ContainsKey(ConnectionParametersFactory.Keys.SshKeepAliveSeconds))
+                _client.KeepAliveInterval = DefaultKeepAliveInterval;
 
             _forwardedPorts = SshPortForwarding.Start(
                 _client,

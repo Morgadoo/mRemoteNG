@@ -11,6 +11,7 @@ using mRemoteNG.Core.Config.Connections;
 using mRemoteNG.Core.Localization;
 using mRemoteNG.Core.Settings;
 using mRemoteNG.Platform;
+using mRemoteNG.Protocols.Ssh;
 using LogLevel = mRemoteNG.Avalonia.ViewModels.Docking.LogLevel;
 
 namespace mRemoteNG.Avalonia.Services;
@@ -66,7 +67,11 @@ public sealed class AppSettingsRuntime : IDisposable
     }
 
     /// <summary>Applies the theme before any window is shown.</summary>
-    public void ApplyTheme() => ThemeService.Instance.ApplySettings(_settings.Current);
+    public void ApplyTheme()
+    {
+        ThemeService.Instance.ApplySettings(_settings.Current);
+        TerminalSettings.Apply(_settings.Current);
+    }
 
     /// <summary>Hooks the main window, tray and lifetime. Call once from App startup.</summary>
     public void Attach(IClassicDesktopStyleApplicationLifetime desktop, Window mainWindow, TrayIconService tray)
@@ -80,6 +85,9 @@ public sealed class AppSettingsRuntime : IDisposable
 
         _storage?.Attach();
         ApplyAll();
+        TerminalView.ConfirmPaste = TerminalSettings.ConfirmPasteAsync;
+        // The operating system can switch between light and dark at any time.
+        ThemeService.Instance.PropertyChanged += OnThemeChanged;
 
         if (_settings.Current.StartMinimized || _arguments.StartMinimized)
             mainWindow.WindowState = WindowState.Minimized;
@@ -108,10 +116,17 @@ public sealed class AppSettingsRuntime : IDisposable
             Dispatcher.UIThread.Post(ApplyAll);
     }
 
+    private void OnThemeChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(ThemeService.EffectiveVariant))
+            TerminalSettings.Apply(_settings.Current);
+    }
+
     private void ApplyAll()
     {
         var current = _settings.Current;
         ThemeService.Instance.ApplySettings(current);
+        TerminalSettings.Apply(current);
         _tray?.SetVisible(current.ShowTrayIcon);
     }
 
@@ -303,6 +318,7 @@ public sealed class AppSettingsRuntime : IDisposable
     {
         _storage?.Dispose();
         _settings.Changed -= OnSettingsChanged;
+        ThemeService.Instance.PropertyChanged -= OnThemeChanged;
         _sessions.Sessions.CollectionChanged -= OnSessionsChanged;
         _log.Entries.CollectionChanged -= OnLogEntriesChanged;
         foreach (var session in _watchedSessions.ToList())

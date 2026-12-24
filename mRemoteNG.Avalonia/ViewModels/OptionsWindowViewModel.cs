@@ -653,6 +653,7 @@ public sealed class OptionsWindowViewModel : ReactiveObject
     // Page ViewModels (recreated by Reset)
     public GeneralSettingsViewModel General { get; private set; } = null!;
     public AppearanceSettingsViewModel Appearance { get; private set; } = null!;
+    public TerminalSettingsViewModel Terminal { get; private set; } = null!;
     public ConnectionSettingsViewModel Connections { get; private set; } = null!;
     public CredentialsSettingsViewModel Credentials { get; private set; } = null!;
     public NotificationsSettingsViewModel Notifications { get; private set; } = null!;
@@ -669,6 +670,7 @@ public sealed class OptionsWindowViewModel : ReactiveObject
         new(Localizer.Get("StartupExit", "Startup & Exit"), "general", MaterialIconKind.PowerStandby),
         new(Localizer.Get("Appearance"), "appearance", MaterialIconKind.PaletteOutline),
         new(Localizer.Get("Connections"), "connections", MaterialIconKind.LanConnect),
+        new(Localizer.Get("Terminal"), "terminal", MaterialIconKind.Console),
         new(Localizer.Get("TabsAndPanels"), "tabspanels", MaterialIconKind.TabUnselected),
         new(Localizer.Get("SavingBackups"), "saving", MaterialIconKind.ContentSaveOutline),
         new(Localizer.Get("SQLServer"), "sql", MaterialIconKind.DatabaseOutline),
@@ -802,6 +804,7 @@ public sealed class OptionsWindowViewModel : ReactiveObject
     {
         General = new GeneralSettingsViewModel(_working);
         Appearance = new AppearanceSettingsViewModel(_working);
+        Terminal = new TerminalSettingsViewModel(_working);
         Connections = new ConnectionSettingsViewModel(_working);
         Credentials = new CredentialsSettingsViewModel(_working, _credentialCount);
         Notifications = new NotificationsSettingsViewModel(_working);
@@ -818,6 +821,7 @@ public sealed class OptionsWindowViewModel : ReactiveObject
     {
         "general" => General,
         "appearance" => Appearance,
+        "terminal" => Terminal,
         "connections" => Connections,
         "credentials" => Credentials,
         "notifications" => Notifications,
@@ -853,6 +857,7 @@ public sealed class OptionsWindowViewModel : ReactiveObject
         CreatePages();
         this.RaisePropertyChanged(nameof(General));
         this.RaisePropertyChanged(nameof(Appearance));
+        this.RaisePropertyChanged(nameof(Terminal));
         this.RaisePropertyChanged(nameof(Connections));
         this.RaisePropertyChanged(nameof(Credentials));
         this.RaisePropertyChanged(nameof(Notifications));

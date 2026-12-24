@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 
 namespace mRemoteNG.Protocols.Ssh.Terminal;
@@ -5,8 +6,8 @@ namespace mRemoteNG.Protocols.Ssh.Terminal;
 /// <summary>
 /// Display width of a character in terminal cells, following Unicode Standard Annex #11
 /// (East Asian Width) the way xterm and wcwidth do: Wide and Fullwidth characters take two
-/// cells, everything else that the terminal prints takes one. Ambiguous characters stay one
-/// cell (the usual Western-locale default).
+/// cells, combining marks and invisible format characters take none, everything else that the terminal
+/// prints takes one. Ambiguous characters stay one cell (the usual Western-locale default).
 /// </summary>
 public static class DisplayWidth
 {
@@ -15,8 +16,17 @@ public static class DisplayWidth
         var value = rune.Value;
         if (value < 0x20 || (value >= 0x7F && value < 0xA0))
             return 0;
-        return IsWide(value) ? 2 : 1;
+        if (value < 0x300)
+            return 1;
+        if (IsWide(value))
+            return 2;
+        return IsZeroWidth(rune) ? 0 : 1;
     }
+
+    /// <summary>Marks that attach to the previous character, variation selectors, joiners and Hangul medials/finals.</summary>
+    private static bool IsZeroWidth(Rune rune) =>
+        rune.Value is >= 0x1160 and <= 0x11FF
+        || Rune.GetUnicodeCategory(rune) is UnicodeCategory.NonSpacingMark or UnicodeCategory.EnclosingMark or UnicodeCategory.Format;
 
     /// <summary>Wide (W) and Fullwidth (F) ranges, plus the emoji blocks terminals draw at double width.</summary>
     private static bool IsWide(int value) => value switch

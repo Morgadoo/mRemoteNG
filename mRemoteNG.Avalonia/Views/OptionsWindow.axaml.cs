@@ -84,6 +84,7 @@ public partial class OptionsWindow : Window
     {
         "general" => new GeneralSettingsPage(),
         "appearance" => new AppearanceSettingsPage(),
+        "terminal" => new TerminalSettingsPage(),
         "connections" => new ConnectionSettingsPage(),
         "credentials" => new CredentialsSettingsPage(),
         "notifications" => new NotificationsSettingsPage(),

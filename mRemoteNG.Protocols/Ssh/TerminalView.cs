@@ -1,12 +1,12 @@
-using System.Globalization;
-using System.Numerics;
 using System.Text;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Media;
+using Avalonia.Media.TextFormatting;
 using Avalonia.Threading;
 using mRemoteNG.Protocols.Ssh.Terminal;
+using mRemoteNG.Core.Settings;
 
 namespace mRemoteNG.Protocols.Ssh;
 
@@ -24,62 +24,67 @@ public sealed class TerminalSizeEventArgs(int columns, int rows, int pixelWidth,
 /// Escape sequences are interpreted by <see cref="TerminalScreen"/>; this control renders the
 /// screen, turns keyboard/clipboard input into bytes (<see cref="DataToSend"/>) and reports size
 /// changes (<see cref="TerminalResized"/>) so the remote side can be told the window size.
+/// Fonts, colours and behaviour come from <see cref="TerminalOptions.Current"/>.
 ///
-/// Mouse: drag to select, Ctrl+Shift+C copies, Ctrl+Shift+V / Shift+Insert pastes, the wheel
-/// scrolls the scrollback (or sends cursor keys on the alternate screen). When the remote side
-/// enables mouse tracking (DECSET 1000/1002/1003), pointer events are reported back in the SGR
-/// encoding instead, so full-screen TUIs receive clicks, drags and wheel input.
+/// Mouse: drag, double-click (word) or triple-click (line) to select, Shift+click to extend, Ctrl+click opens a
+/// link, the wheel scrolls the scrollback (or sends cursor keys on the alternate screen), Ctrl+wheel zooms.
+/// When the remote side enables mouse tracking (DECSET 1000/1002/1003), pointer events are reported back in the
+/// SGR encoding instead, so full-screen TUIs receive clicks, drags and wheel input; hold Shift to select anyway.
+/// Keyboard: Ctrl+Shift+C/V copy and paste, Ctrl+Shift+F finds, Ctrl+Shift+A selects everything, Ctrl+plus/minus/0
+/// zoom, Shift+PageUp/PageDown scroll. On macOS the same with Cmd (Cmd+C/V/F/A/plus/minus/0).
 /// </summary>
-public sealed class TerminalView : UserControl
+/// <remarks>
+/// Output may arrive on any thread and in bursts: <see cref="Write"/> only updates the model and queues one repaint,
+/// so an idle terminal costs nothing and a busy one is drawn at most once per frame. Lines are addressed by their
+/// permanent number (see <see cref="TerminalScreen.FirstScreenLine"/>), which keeps a selection on its text while
+/// new output scrolls the screen.
+/// </remarks>
+public sealed partial class TerminalView : UserControl
 {
-    private const double TextSize = 13.0;
-    private const double FallbackCellWidth = 8.4;
-    private const double FallbackCellHeight = 16.0;
-    private const int WheelLines = 3;
+    /// <summary>Space between the edge of the control and the text.</summary>
+    private const double Inset = 6;
 
-    private static readonly FontFamily MonoFamily =
-        new("Cascadia Mono, DejaVu Sans Mono, Liberation Mono, Consolas, Menlo, Courier New, monospace");
+    private static readonly TimeSpan SynchronizedOutputTimeout = TimeSpan.FromMilliseconds(150);
+    private static readonly TimeSpan BellDuration = TimeSpan.FromMilliseconds(120);
+    private static readonly TimeSpan BlinkInterval = TimeSpan.FromMilliseconds(530);
 
-    private readonly TerminalScreen _screen = new(80, 24);
+    private readonly TerminalScreen _screen = new(80, 24, TerminalOptions.Current.ScrollbackLines);
     private readonly object _lock = new();
-    private readonly DispatcherTimer _refreshTimer;
     private readonly Dictionary<uint, IBrush> _brushes = [];
-    private readonly Typeface[] _typefaces =
-    [
-        new(MonoFamily, FontStyle.Normal, FontWeight.Normal),
-        new(MonoFamily, FontStyle.Normal, FontWeight.Bold),
-        new(MonoFamily, FontStyle.Italic, FontWeight.Normal),
-        new(MonoFamily, FontStyle.Italic, FontWeight.Bold),
-    ];
+    private readonly List<GlyphInfo> _glyphRun = [];
+    private readonly StringBuilder _glyphText = new();
+    private readonly DispatcherTimer _blinkTimer;
 
-    private double _cellWidth = FallbackCellWidth;
-    private double _cellHeight = FallbackCellHeight;
-    private double _baseline = FallbackCellHeight * 0.8;
-    private bool _metricsMeasured;
-    private long _renderedVersion = -1;
-    private int _mouseButtons;
+    private TerminalOptions _options = TerminalOptions.Current;
+    private TerminalFont? _font;
+    private double _zoom;
+    private int _repaintQueued;
+    private int _synchronizedRepaintQueued;
     private int _scrollOffset;
-    private bool _suppressNextTextInput;
-
-    // Selection in "absolute" line coordinates: 0 = oldest scrollback line.
-    private (int Line, int Column)? _selectionAnchor;
-    private (int Line, int Column)? _selectionEnd;
+    private bool _cursorBlinkOff;
+    private bool _bellActive;
+    private TerminalSessionLog? _log;
 
     public TerminalView()
     {
         // No Background: UserControl's template paints it above Render(), hiding the terminal.
         // Render() fills the background itself.
         Focusable = true;
+        ClipToBounds = true;
 
         _screen.Response += reply => DataToSend?.Invoke(this, Encoding.UTF8.GetBytes(reply));
+        _screen.Bell += OnBell;
+        _screen.ClipboardWrite += OnClipboardWrite;
+        _screen.DefaultColors = (_options.Scheme.Foreground, _options.Scheme.Background);
 
-        // Started while attached to the visual tree; redraws only when the screen changed.
-        _refreshTimer = new DispatcherTimer(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(16) };
-        _refreshTimer.Tick += (_, _) =>
+        _blinkTimer = new DispatcherTimer(DispatcherPriority.Background) { Interval = BlinkInterval };
+        _blinkTimer.Tick += (_, _) =>
         {
-            if (_screen.Version != _renderedVersion)
-                InvalidateVisual();
+            _cursorBlinkOff = !_cursorBlinkOff;
+            InvalidateVisual();
         };
+
+        InitializeInput();
     }
 
     // ── Public API ─────────────────────────────────────────────────────────
@@ -99,14 +104,88 @@ public sealed class TerminalView : UserControl
         get { lock (_lock) return _screen.Title; }
     }
 
+    /// <summary>The font size in use: the option plus this terminal's zoom.</summary>
+    public double EffectiveFontSize =>
+        Math.Clamp(_options.FontSize + _zoom, TerminalOptions.MinFontSize, TerminalOptions.MaxFontSize);
+
+    /// <summary>The file this terminal's output is written to, or null.</summary>
+    public string? LogPath
+    {
+        get { lock (_lock) return _log?.Path; }
+    }
+
     /// <summary>Feeds decoded output from the remote side. Thread-safe.</summary>
     public void Write(string text)
     {
+        bool waitForMore;
         lock (_lock)
         {
+            long firstLine = _screen.FirstScreenLine;
+            bool alternate = _screen.IsAlternateScreen;
+            var selected = SelectionSnapshot();
+
             _screen.Feed(text);
-            _selectionAnchor = _selectionEnd = null;
+
+            // Reading the scrollback stays where it is while new lines arrive below.
+            if (_scrollOffset > 0)
+                _scrollOffset = (int)Math.Min(_scrollOffset + _screen.FirstScreenLine - firstLine, _screen.Scrollback.Count);
+            if (alternate != _screen.IsAlternateScreen)
+            {
+                _scrollOffset = 0;
+                ClearSelection();
+            }
+            else if (selected is not null && selected != SelectionSnapshot())
+            {
+                ClearSelection(); // the selected text itself was overwritten
+            }
+            waitForMore = _screen.SynchronizedOutput;
+            WriteLog(text);
         }
+
+        if (!waitForMore)
+        {
+            QueueRepaint();
+        }
+        else if (Interlocked.Exchange(ref _synchronizedRepaintQueued, 1) == 0)
+        {
+            // The program shows the finished frame itself; this is for one that never does.
+            Dispatcher.UIThread.Post(() => DispatcherTimer.RunOnce(() =>
+            {
+                Volatile.Write(ref _synchronizedRepaintQueued, 0);
+                InvalidateVisual();
+            }, SynchronizedOutputTimeout));
+        }
+    }
+
+    /// <summary>Starts writing the output to <paramref name="path"/> as plain text (appending), or stops with null.</summary>
+    public void LogTo(string? path)
+    {
+        var log = path is null ? null : new TerminalSessionLog(path);
+        lock (_lock)
+        {
+            _log?.Dispose();
+            _log = log;
+        }
+    }
+
+    /// <summary>Empties the scrollback; the screen itself stays.</summary>
+    public void ClearScrollback()
+    {
+        lock (_lock)
+        {
+            _screen.Scrollback.Clear();
+            _scrollOffset = 0;
+            ClearSelection();
+        }
+        InvalidateVisual();
+    }
+
+    /// <summary>Changes this terminal's font size by <paramref name="steps"/> points; 0 returns to the option.</summary>
+    public void Zoom(int steps)
+    {
+        double wanted = steps == 0 ? _options.FontSize : EffectiveFontSize + steps;
+        _zoom = Math.Clamp(wanted, TerminalOptions.MinFontSize, TerminalOptions.MaxFontSize) - _options.FontSize;
+        UpdateFont();
     }
 
     /// <summary>Current screen contents as text (diagnostics and tests).</summary>
@@ -116,200 +195,319 @@ public sealed class TerminalView : UserControl
             return _screen.GetScreenText();
     }
 
-    // ── Rendering ──────────────────────────────────────────────────────────
+    private void WriteLog(string text)
+    {
+        try
+        {
+            _log?.Write(text);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // A full disk must not take the session down; the log ends here.
+            System.Diagnostics.Trace.TraceError($"Terminal log {_log?.Path} stopped: {ex.Message}");
+            _log = null;
+        }
+    }
+
+    // ── Lifetime and options ───────────────────────────────────────────────
 
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
     {
         base.OnAttachedToVisualTree(e);
-        Cursor ??= new Cursor(StandardCursorType.Ibeam);
-        MeasureCellSize();
-        _refreshTimer.Start();
+        Cursor ??= IbeamCursor.Value;
+        TerminalOptions.CurrentChanged += OnOptionsChanged;
+        if (TopLevel.GetTopLevel(this) is { } topLevel)
+            topLevel.ScalingChanged += OnScalingChanged;
+        ApplyOptions();
     }
 
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
-        _refreshTimer.Stop();
+        TerminalOptions.CurrentChanged -= OnOptionsChanged;
+        if (e.Root is TopLevel topLevel)
+            topLevel.ScalingChanged -= OnScalingChanged;
+        _blinkTimer.Stop();
         base.OnDetachedFromVisualTree(e);
+    }
+
+    private void OnScalingChanged(object? sender, EventArgs e) => UpdateFont();
+
+    private void OnOptionsChanged() => Dispatcher.UIThread.Post(ApplyOptions);
+
+    private void ApplyOptions()
+    {
+        _options = TerminalOptions.Current;
+        lock (_lock)
+        {
+            _screen.DefaultColors = (_options.Scheme.Foreground, _options.Scheme.Background);
+            _screen.ScrollbackLimit = _options.ScrollbackLines;
+            _scrollOffset = Math.Min(_scrollOffset, _screen.Scrollback.Count);
+        }
+        RestartBlink();
+        UpdateFont();
+    }
+
+    private void UpdateFont()
+    {
+        double scaling = TopLevel.GetTopLevel(this)?.RenderScaling ?? 1;
+        _font = new TerminalFont(_options.FontFamily, EffectiveFontSize, scaling);
+        UpdateTerminalSize();
+        InvalidateVisual();
+    }
+
+    private void QueueRepaint()
+    {
+        if (Interlocked.Exchange(ref _repaintQueued, 1) == 0)
+        {
+            Dispatcher.UIThread.Post(() =>
+            {
+                Volatile.Write(ref _repaintQueued, 0);
+                InvalidateVisual();
+            }, DispatcherPriority.Render);
+        }
+    }
+
+    private void RestartBlink()
+    {
+        _cursorBlinkOff = false;
+        _blinkTimer.Stop();
+        bool? requested;
+        lock (_lock)
+            requested = _screen.CursorBlink;
+        if ((requested ?? _options.CursorBlink) && IsFocused)
+            _blinkTimer.Start();
+    }
+
+    /// <summary>Raised under the lock, on the thread that feeds the terminal.</summary>
+    private void OnBell()
+    {
+        if (!_options.VisualBell || _bellActive)
+            return;
+        _bellActive = true;
+        Dispatcher.UIThread.Post(() =>
+        {
+            InvalidateVisual();
+            DispatcherTimer.RunOnce(() =>
+            {
+                _bellActive = false;
+                InvalidateVisual();
+            }, BellDuration);
+        });
+    }
+
+    private void OnClipboardWrite(string text)
+    {
+        if (_options.AllowClipboardWrite)
+            Dispatcher.UIThread.Post(() => _ = TopLevel.GetTopLevel(this)?.Clipboard?.SetTextAsync(text));
+    }
+
+    // ── Rendering ──────────────────────────────────────────────────────────
+
+    /// <summary>The permanent number of the first line shown.</summary>
+    private long TopLine => _screen.FirstScreenLine - _scrollOffset;
+
+    /// <summary>The cells of a line by its permanent number, or null when it is gone or not there yet.</summary>
+    private TerminalCell[]? LineAt(long line)
+    {
+        long index = line - _screen.Scrollback.Dropped;
+        if (index < 0)
+            return null;
+        if (index < _screen.Scrollback.Count)
+            return _screen.Scrollback[(int)index];
+        index -= _screen.Scrollback.Count;
+        return index < _screen.Rows ? _screen.GetRow((int)index) : null;
     }
 
     public override void Render(DrawingContext context)
     {
-        context.FillRectangle(BrushFor(TerminalPalette.DefaultBackground), new Rect(Bounds.Size));
+        var scheme = _options.Scheme;
+        context.FillRectangle(BrushFor(scheme.Background), new Rect(Bounds.Size));
+        if (_font is not { } font)
+            return;
 
         lock (_lock)
         {
-            _renderedVersion = _screen.Version;
-            int scrollback = _screen.Scrollback.Count;
-            _scrollOffset = Math.Min(_scrollOffset, scrollback);
-
+            _scrollOffset = Math.Min(_scrollOffset, _screen.Scrollback.Count);
+            long top = TopLine;
             for (int y = 0; y < _screen.Rows; y++)
             {
-                int absolute = scrollback - _scrollOffset + y;
-                var row = absolute < scrollback ? _screen.Scrollback[absolute] : _screen.GetRow(absolute - scrollback);
-                DrawRow(context, row, y, absolute);
+                if (LineAt(top + y) is { } row)
+                    DrawRow(context, font, row, y, top + y);
             }
 
             if (_scrollOffset == 0 && _screen.CursorVisible)
-                DrawCursor(context);
+                DrawCursor(context, font);
+            DrawScrollBar(context);
         }
+
+        if (_bellActive)
+            context.FillRectangle(BrushFor(scheme.Foreground, 0x24), new Rect(Bounds.Size));
     }
 
-    private void DrawRow(DrawingContext context, TerminalCell[] row, int y, int absoluteLine)
+    private void DrawRow(DrawingContext context, TerminalFont font, TerminalCell[] row, int y, long line)
     {
-        double top = y * _cellHeight;
+        var scheme = _options.Scheme;
+        double top = Inset + y * font.CellHeight;
         int count = Math.Min(row.Length, _screen.Columns);
+        var (selectionStart, selectionEnd) = SelectedColumns(line, count);
 
-        // Backgrounds (including the selection highlight)
         for (int start = 0; start < count;)
         {
-            uint bg = BackgroundAt(row, start, absoluteLine);
+            uint background = scheme.ResolveCell(row[start].Attributes).Background;
             int end = start + 1;
-            while (end < count && BackgroundAt(row, end, absoluteLine) == bg)
+            while (end < count && scheme.ResolveCell(row[end].Attributes).Background == background)
                 end++;
-            if (bg != TerminalPalette.DefaultBackground)
-                context.FillRectangle(BrushFor(bg), new Rect(start * _cellWidth, top, (end - start) * _cellWidth, _cellHeight));
+            if (background != scheme.Background)
+                FillCells(context, font, start, end, top, BrushFor(background));
             start = end;
         }
+        DrawMatches(context, font, row, count, line, top);
+        if (selectionEnd > selectionStart)
+            FillCells(context, font, selectionStart, selectionEnd, top, BrushFor(scheme.Selection));
 
-        // Text in runs of identical attributes. ASCII is drawn per run; other characters are
-        // drawn per cell so fallback-font glyphs cannot shift the rest of the line.
-        var text = new StringBuilder();
         for (int start = 0; start < count;)
         {
             var attributes = row[start].Attributes;
+            ushort link = row[start].Link;
             int end = start + 1;
-            while (end < count && row[end].Attributes == attributes)
+            while (end < count && row[end].Attributes == attributes && row[end].Link == link)
                 end++;
 
-            var (fgColor, _) = TerminalPalette.ResolveCell(attributes);
-            var brush = BrushFor(fgColor, attributes.Has(TerminalStyle.Dim) ? (byte)0x99 : (byte)0xFF);
-            var typeface = _typefaces[(attributes.Has(TerminalStyle.Bold) ? 1 : 0) + (attributes.Has(TerminalStyle.Italic) ? 2 : 0)];
+            var brush = BrushFor(scheme.ResolveCell(attributes).Foreground, attributes.Has(TerminalStyle.Dim) ? (byte)0x99 : (byte)0xFF);
+            DrawGlyphs(context, font, row, start, end, top, TerminalFont.StyleIndex(attributes), brush);
 
-            int segmentStart = start;
-            text.Clear();
-            for (int x = start; x <= end; x++)
-            {
-                bool atEnd = x == end;
-                bool spacer = !atEnd && row[x].IsSpacer;
-                bool nonAscii = !atEnd && !spacer && row[x].Rune.Value > 0x7E;
-                if ((atEnd || nonAscii || spacer) && text.Length > 0)
-                {
-                    DrawText(context, text.ToString(), segmentStart, top, typeface, brush, text.Length);
-                    text.Clear();
-                }
-                if (atEnd)
-                    break;
-                if (spacer)
-                {
-                    // The glyph was drawn with the first cell; this one only holds the second column.
-                    segmentStart = x + 1;
-                    continue;
-                }
-                if (nonAscii)
-                {
-                    DrawText(context, row[x].Rune.ToString(), x, top, typeface, brush, Math.Max(1, row[x].Width));
-                    segmentStart = x + 1;
-                }
-                else
-                {
-                    if (text.Length == 0) segmentStart = x;
-                    text.Append((char)row[x].Rune.Value);
-                }
-            }
-
-            if (attributes.Has(TerminalStyle.Underline))
-            {
-                double lineY = top + _baseline + 1.5;
-                context.DrawLine(new Pen(brush, 1), new Point(start * _cellWidth, lineY), new Point(end * _cellWidth, lineY));
-            }
+            if (attributes.Has(TerminalStyle.Underline) || link != 0)
+                FillLine(context, font, start, end, top + font.Baseline + 2 * font.Pixel, brush);
             if (attributes.Has(TerminalStyle.Strikethrough))
-            {
-                double lineY = top + _cellHeight / 2;
-                context.DrawLine(new Pen(brush, 1), new Point(start * _cellWidth, lineY), new Point(end * _cellWidth, lineY));
-            }
+                FillLine(context, font, start, end, top + Math.Round(font.CellHeight / 2), brush);
             start = end;
         }
+
+        if (_hoveredLink is { } hovered && hovered.Line == line)
+            FillLine(context, font, hovered.Start, Math.Min(count, hovered.End), top + font.Baseline + 2 * font.Pixel, BrushFor(scheme.Foreground));
     }
 
     /// <summary>
-    /// Draws <paramref name="text"/> starting at <paramref name="column"/>, occupying
-    /// <paramref name="columns"/> cells. Each glyph is placed on that grid: one
-    /// <see cref="FormattedText"/> for a whole run follows the font's own advances, and the
-    /// rasterizer rounds each one to a pixel, so a long run ends wider than the cells behind it
-    /// and paints over the next run.
+    /// Draws cells as glyph runs with every glyph placed on the cell grid. Runs are split only where the font
+    /// changes (fallback fonts) or a block element is drawn as a shape.
     /// </summary>
-    private void DrawText(DrawingContext context, string text, int column, double top, Typeface typeface, IBrush brush, int columns)
+    private void DrawGlyphs(DrawingContext context, TerminalFont font, TerminalCell[] row, int start, int end, double top, int style, IBrush brush)
     {
-        if (string.IsNullOrWhiteSpace(text) || columns <= 0)
+        if (!font.IsUsable)
             return;
 
-        int runes = text.EnumerateRunes().Count();
-        if (runes == 0)
-            return;
-
-        int index = 0;
-        foreach (var rune in text.EnumerateRunes())
+        IGlyphTypeface? typeface = null;
+        int runStart = start;
+        for (int x = start; x < end; x++)
         {
-            int cell = column + (int)((long)index * columns / runes);
-            var formatted = new FormattedText(rune.ToString(), CultureInfo.InvariantCulture, FlowDirection.LeftToRight,
-                typeface, TextSize, brush);
-            context.DrawText(formatted, new Point(cell * _cellWidth, top));
-            index++;
+            var cell = row[x];
+            if (cell.IsSpacer)
+                continue;
+            int codePoint = cell.Rune.Value;
+
+            if (codePoint == ' ' || codePoint == 0 || BlockGlyphs.Handles(codePoint))
+            {
+                // Spaces inside a run only widen the glyph before them; anything else ends the run.
+                if (codePoint is ' ' or 0)
+                {
+                    if (typeface is not null)
+                        Widen(font.CellWidth);
+                    continue;
+                }
+                Flush();
+                BlockGlyphs.Draw(context, codePoint, new Rect(Inset + x * font.CellWidth, top, font.CellWidth, font.CellHeight), brush, font.Pixel);
+                continue;
+            }
+
+            if (!font.TryGetGlyph(codePoint, style, out var glyphTypeface, out ushort glyph))
+                continue;
+            if (!ReferenceEquals(glyphTypeface, typeface))
+            {
+                Flush();
+                typeface = glyphTypeface;
+                runStart = x;
+            }
+            _glyphRun.Add(new GlyphInfo(glyph, _glyphText.Length, cell.Width * font.CellWidth));
+            _glyphText.Append(cell.Rune.ToString());
+        }
+        Flush();
+
+        void Widen(double width)
+        {
+            var last = _glyphRun[^1];
+            _glyphRun[^1] = new GlyphInfo(last.GlyphIndex, last.GlyphCluster, last.GlyphAdvance + width, last.GlyphOffset);
+        }
+
+        void Flush()
+        {
+            if (typeface is not null && _glyphRun.Count > 0)
+            {
+                using var run = new GlyphRun(typeface, font.Size, _glyphText.ToString().AsMemory(), _glyphRun.ToArray(),
+                    new Point(Inset + runStart * font.CellWidth, top + font.Baseline));
+                context.DrawGlyphRun(brush, run);
+            }
+            typeface = null;
+            _glyphRun.Clear();
+            _glyphText.Clear();
         }
     }
 
-    private void DrawCursor(DrawingContext context)
+    private static void FillCells(DrawingContext context, TerminalFont font, int start, int end, double top, IBrush brush) =>
+        context.FillRectangle(brush, new Rect(Inset + start * font.CellWidth, top, (end - start) * font.CellWidth, font.CellHeight));
+
+    private static void FillLine(DrawingContext context, TerminalFont font, int start, int end, double y, IBrush brush)
     {
-        int span = 1;
-        if (_screen.CursorColumn < _screen.Columns && _screen.GetCell(_screen.CursorRow, _screen.CursorColumn).IsWide)
-            span = 2;
-        var rect = new Rect(_screen.CursorColumn * _cellWidth, _screen.CursorRow * _cellHeight, span * _cellWidth, _cellHeight);
-        var brush = BrushFor(TerminalPalette.DefaultForeground, 0xA0);
-        if (IsFocused)
-            context.FillRectangle(brush, rect);
-        else
-            context.DrawRectangle(new Pen(brush, 1), rect.Deflate(0.5));
+        if (end > start)
+            context.FillRectangle(brush, new Rect(Inset + start * font.CellWidth, y, (end - start) * font.CellWidth, font.Pixel));
     }
 
-    private uint BackgroundAt(TerminalCell[] row, int column, int absoluteLine)
+    private void DrawCursor(DrawingContext context, TerminalFont font)
     {
-        if (IsSelected(absoluteLine, column))
-            return 0x264F78;
-        return TerminalPalette.ResolveCell(row[column].Attributes).Background;
+        if (_cursorBlinkOff && IsFocused)
+            return;
+        int column = Math.Min(_screen.CursorColumn, _screen.Columns - 1);
+        var cell = _screen.GetCell(_screen.CursorRow, column);
+        var rect = CursorRect(font, column, cell.IsWide ? 2 : 1);
+        var brush = BrushFor(_options.Scheme.Cursor);
+
+        if (!IsFocused)
+        {
+            context.DrawRectangle(new Pen(brush, font.Pixel), rect.Deflate(font.Pixel / 2));
+            return;
+        }
+
+        switch (_screen.CursorShape ?? _options.CursorShape)
+        {
+            case TerminalCursorShape.Underline:
+                context.FillRectangle(brush, new Rect(rect.X, rect.Bottom - 2, rect.Width, 2));
+                break;
+            case TerminalCursorShape.Bar:
+                context.FillRectangle(brush, new Rect(rect.X, rect.Y, 2, rect.Height));
+                break;
+            default:
+                context.FillRectangle(brush, rect);
+                // The character under the block stays readable: it is drawn again in the background colour.
+                DrawGlyphs(context, font, _screen.GetRow(_screen.CursorRow), column, column + 1, rect.Y,
+                    TerminalFont.StyleIndex(cell.Attributes), BrushFor(_options.Scheme.Background));
+                break;
+        }
     }
+
+    private Rect CursorRect(TerminalFont font, int column, int span) =>
+        new(Inset + column * font.CellWidth, Inset + _screen.CursorRow * font.CellHeight, span * font.CellWidth, font.CellHeight);
 
     private IBrush BrushFor(uint rgb, byte alpha = 0xFF)
     {
         uint key = ((uint)alpha << 24) | rgb;
         if (!_brushes.TryGetValue(key, out var brush))
         {
-            brush = new SolidColorBrush(Color.FromArgb(alpha, (byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb));
+            // Truecolour gradients produce endless colours; start over rather than keep them all.
+            if (_brushes.Count > 4096)
+                _brushes.Clear();
+            brush = new Avalonia.Media.Immutable.ImmutableSolidColorBrush(Color.FromUInt32(key));
             _brushes[key] = brush;
         }
         return brush;
-    }
-
-    /// <summary>Measures the monospace cell once the control is attached (fonts are available then).</summary>
-    private void MeasureCellSize()
-    {
-        if (!_metricsMeasured)
-        {
-            var probe = new FormattedText(new string('M', 20), CultureInfo.InvariantCulture, FlowDirection.LeftToRight,
-                _typefaces[0], TextSize, Brushes.White);
-            if (probe.WidthIncludingTrailingWhitespace > 0 && probe.Height > 0)
-            {
-                // Ceil the cell size so glyphs never bleed into the next cell. The grid is then laid
-                // out from the exact cell size, which keeps the reported window size honest.
-                _cellWidth = Math.Ceiling(probe.WidthIncludingTrailingWhitespace / 20 * 1000) / 1000;
-                _cellHeight = Math.Ceiling(probe.Height);
-                _baseline = probe.Baseline;
-                _metricsMeasured = true;
-            }
-        }
-
-        // Attachment can happen after a 0-size layout pass. Measure again so the
-        // remote side hears the real window size.
-        UpdateTerminalSize();
     }
 
     // ── Size ───────────────────────────────────────────────────────────────
@@ -322,303 +520,25 @@ public sealed class TerminalView : UserControl
 
     private void UpdateTerminalSize()
     {
-        if (Bounds.Width <= 0 || Bounds.Height <= 0)
+        if (Bounds.Width <= 0 || Bounds.Height <= 0 || _font is not { } font)
             return;
 
         // Floor: only report rows/columns that are fully visible, otherwise a TUI paints into a
         // region the view clips and its top rows become unreachable.
-        int cols = Math.Max(10, (int)Math.Floor(Bounds.Width / _cellWidth));
-        int rows = Math.Max(4, (int)Math.Floor(Bounds.Height / _cellHeight));
+        int cols = Math.Max(10, (int)Math.Floor((Bounds.Width - 2 * Inset) / font.CellWidth));
+        int rows = Math.Max(4, (int)Math.Floor((Bounds.Height - 2 * Inset) / font.CellHeight));
         if (cols == TerminalCols && rows == TerminalRows)
             return;
 
         lock (_lock)
+        {
             _screen.Resize(cols, rows);
+            ClearSelection();
+        }
         TerminalCols = cols;
         TerminalRows = rows;
         TerminalResized?.Invoke(this, new TerminalSizeEventArgs(
-            cols, rows, (int)Math.Round(cols * _cellWidth), (int)Math.Round(rows * _cellHeight)));
+            cols, rows, (int)Math.Round(cols * font.CellWidth), (int)Math.Round(rows * font.CellHeight)));
         InvalidateVisual();
-    }
-
-    // ── Keyboard and clipboard ─────────────────────────────────────────────
-
-    protected override void OnKeyDown(KeyEventArgs e)
-    {
-        _suppressNextTextInput = false;
-        bool ctrlShift = e.KeyModifiers == (KeyModifiers.Control | KeyModifiers.Shift);
-
-        if ((ctrlShift && e.Key == Key.V) || (e.KeyModifiers == KeyModifiers.Shift && e.Key == Key.Insert))
-        {
-            _ = PasteAsync();
-            e.Handled = true;
-            return;
-        }
-        if (ctrlShift && e.Key == Key.C)
-        {
-            _ = CopySelectionAsync();
-            e.Handled = true;
-            return;
-        }
-        if (e.KeyModifiers == KeyModifiers.Shift && e.Key is Key.PageUp or Key.PageDown)
-        {
-            ScrollView(e.Key == Key.PageUp ? TerminalRows - 1 : -(TerminalRows - 1));
-            e.Handled = true;
-            return;
-        }
-
-        bool applicationCursor;
-        lock (_lock)
-            applicationCursor = _screen.ApplicationCursorKeys;
-
-        var sequence = TerminalKeyEncoder.Encode(e.Key, e.KeyModifiers, applicationCursor);
-        if (sequence is not null)
-        {
-            // Some platforms also raise TextInput for Ctrl/Alt combinations; drop that duplicate.
-            _suppressNextTextInput = (e.KeyModifiers & (KeyModifiers.Control | KeyModifiers.Alt)) != 0;
-            Send(sequence);
-            e.Handled = true;
-            return;
-        }
-
-        base.OnKeyDown(e);
-    }
-
-    protected override void OnTextInput(TextInputEventArgs e)
-    {
-        if (_suppressNextTextInput)
-        {
-            _suppressNextTextInput = false;
-            e.Handled = true;
-            return;
-        }
-        if (!string.IsNullOrEmpty(e.Text))
-        {
-            Send(e.Text);
-            e.Handled = true;
-        }
-        base.OnTextInput(e);
-    }
-
-    private void Send(string text)
-    {
-        if (_scrollOffset != 0)
-        {
-            _scrollOffset = 0;
-            InvalidateVisual();
-        }
-        DataToSend?.Invoke(this, Encoding.UTF8.GetBytes(text));
-    }
-
-    private async Task PasteAsync()
-    {
-        var clipboard = TopLevel.GetTopLevel(this)?.Clipboard;
-        if (clipboard is null)
-            return;
-        var text = await clipboard.GetTextAsync();
-        if (string.IsNullOrEmpty(text))
-            return;
-
-        text = text.Replace("\r\n", "\r").Replace('\n', '\r');
-        bool bracketed;
-        lock (_lock)
-            bracketed = _screen.BracketedPaste;
-        Send(bracketed ? "\x1b[200~" + text.Replace("\x1b", "") + "\x1b[201~" : text);
-    }
-
-    private async Task CopySelectionAsync()
-    {
-        var text = GetSelectedText();
-        var clipboard = TopLevel.GetTopLevel(this)?.Clipboard;
-        if (!string.IsNullOrEmpty(text) && clipboard is not null)
-            await clipboard.SetTextAsync(text);
-    }
-
-    // ── Mouse: focus, selection, scrolling ─────────────────────────────────
-
-    protected override void OnPointerPressed(PointerPressedEventArgs e)
-    {
-        base.OnPointerPressed(e);
-        Focus();
-        var point = e.GetCurrentPoint(this);
-
-        if (MouseTrackingActive())
-        {
-            int button = point.Properties.IsRightButtonPressed ? 2
-                : point.Properties.IsMiddleButtonPressed ? 1
-                : 0;
-            _mouseButtons |= 1 << button;
-            ReportMouse(button, point.Position, released: false);
-            e.Pointer.Capture(this);
-            e.Handled = true;
-            return;
-        }
-
-        if (point.Properties.IsLeftButtonPressed)
-        {
-            lock (_lock)
-            {
-                _selectionAnchor = HitTest(point.Position);
-                _selectionEnd = null;
-            }
-            e.Pointer.Capture(this);
-            InvalidateVisual();
-        }
-        else if (point.Properties.IsMiddleButtonPressed)
-        {
-            _ = PasteAsync();
-        }
-    }
-
-    protected override void OnPointerMoved(PointerEventArgs e)
-    {
-        base.OnPointerMoved(e);
-        var point = e.GetCurrentPoint(this);
-
-        if (MouseTrackingActive())
-        {
-            bool motion;
-            lock (_lock)
-                motion = _screen.MouseMoveTracking || (_screen.MouseDragTracking && _mouseButtons != 0);
-            if (motion)
-            {
-                // Button-down motion uses button 0 with the motion bit; bare motion uses 3.
-                int button = _mouseButtons != 0 ? BitOperations.TrailingZeroCount(_mouseButtons) : 3;
-                ReportMouse(button, point.Position, released: false, motion: true);
-            }
-            e.Handled = true;
-            return;
-        }
-
-        if (_selectionAnchor is null || !point.Properties.IsLeftButtonPressed)
-            return;
-        lock (_lock)
-            _selectionEnd = HitTest(point.Position);
-        InvalidateVisual();
-    }
-
-    protected override void OnPointerReleased(PointerReleasedEventArgs e)
-    {
-        base.OnPointerReleased(e);
-
-        if (MouseTrackingActive() || _mouseButtons != 0)
-        {
-            int button = e.InitialPressMouseButton switch
-            {
-                MouseButton.Right => 2,
-                MouseButton.Middle => 1,
-                _ => 0,
-            };
-            _mouseButtons &= ~(1 << button);
-            ReportMouse(button, e.GetPosition(this), released: true);
-            if (_mouseButtons == 0)
-                e.Pointer.Capture(null);
-            e.Handled = true;
-            return;
-        }
-
-        e.Pointer.Capture(null);
-    }
-
-    /// <summary>True while the remote side wants pointer events instead of local selection.</summary>
-    private bool MouseTrackingActive()
-    {
-        lock (_lock)
-            return _screen.MouseTracking && _screen.MouseSgrEncoding && _scrollOffset == 0;
-    }
-
-    /// <summary>Sends one SGR mouse report (CSI &lt; button ; column ; row M/m), 1-based cells.</summary>
-    private void ReportMouse(int button, Point position, bool released, bool motion = false)
-    {
-        int column = Math.Clamp((int)(position.X / _cellWidth), 0, TerminalCols - 1) + 1;
-        int row = Math.Clamp((int)(position.Y / _cellHeight), 0, TerminalRows - 1) + 1;
-        int code = button + (motion ? 32 : 0);
-        Send($"\x1b[<{code};{column};{row}{(released ? "m" : "M")}");
-    }
-
-    protected override void OnPointerWheelChanged(PointerWheelEventArgs e)
-    {
-        base.OnPointerWheelChanged(e);
-        int lines = (int)Math.Round(e.Delta.Y * WheelLines);
-        if (lines == 0)
-            return;
-
-        bool alternate, applicationCursor;
-        lock (_lock)
-        {
-            alternate = _screen.IsAlternateScreen;
-            applicationCursor = _screen.ApplicationCursorKeys;
-        }
-
-        if (alternate)
-        {
-            if (MouseTrackingActive())
-            {
-                // Button 4 scrolls up, button 5 scrolls down (one report per line).
-                for (int i = 0; i < Math.Abs(lines); i++)
-                    ReportMouse(lines > 0 ? 4 : 5, e.GetPosition(this), released: false);
-            }
-            else
-            {
-                // Full-screen programs have no scrollback; scroll them with cursor keys like xterm's alternateScroll.
-                var key = TerminalKeyEncoder.Encode(lines > 0 ? Key.Up : Key.Down, KeyModifiers.None, applicationCursor)!;
-                DataToSend?.Invoke(this, Encoding.UTF8.GetBytes(string.Concat(Enumerable.Repeat(key, Math.Abs(lines)))));
-            }
-        }
-        else
-        {
-            ScrollView(lines);
-        }
-        e.Handled = true;
-    }
-
-    private void ScrollView(int lines)
-    {
-        lock (_lock)
-            _scrollOffset = Math.Clamp(_scrollOffset + lines, 0, _screen.Scrollback.Count);
-        InvalidateVisual();
-    }
-
-    private (int Line, int Column) HitTest(Point position)
-    {
-        int row = Math.Clamp((int)(position.Y / _cellHeight), 0, _screen.Rows - 1);
-        int column = Math.Clamp((int)Math.Round(position.X / _cellWidth), 0, _screen.Columns);
-        return (_screen.Scrollback.Count - _scrollOffset + row, column);
-    }
-
-    private bool IsSelected(int line, int column)
-    {
-        if (_selectionAnchor is not { } a || _selectionEnd is not { } b || a == b)
-            return false;
-        var (start, end) = a.CompareTo(b) <= 0 ? (a, b) : (b, a);
-        if (line < start.Line || line > end.Line)
-            return false;
-        if (line == start.Line && column < start.Column)
-            return false;
-        if (line == end.Line && column >= end.Column)
-            return false;
-        return true;
-    }
-
-    private string GetSelectedText()
-    {
-        lock (_lock)
-        {
-            if (_selectionAnchor is not { } a || _selectionEnd is not { } b || a == b)
-                return string.Empty;
-            var (start, end) = a.CompareTo(b) <= 0 ? (a, b) : (b, a);
-            int scrollback = _screen.Scrollback.Count;
-            var lines = new List<string>();
-            for (int line = start.Line; line <= end.Line; line++)
-            {
-                if (line < 0 || line >= scrollback + _screen.Rows)
-                    continue;
-                var row = line < scrollback ? _screen.Scrollback[line] : _screen.GetRow(line - scrollback);
-                int from = line == start.Line ? Math.Min(start.Column, row.Length) : 0;
-                int to = line == end.Line ? Math.Min(end.Column, row.Length) : row.Length;
-                lines.Add(TerminalScreen.RowToString(row[from..to]));
-            }
-            return string.Join(Environment.NewLine, lines);
-        }
     }
 }
